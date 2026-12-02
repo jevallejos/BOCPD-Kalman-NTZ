@@ -1,5 +1,6 @@
 """Hexagonal boundary ports (Protocols) separating domain from infrastructure."""
 
+from decimal import Decimal
 from typing import Protocol
 
 from bocpd_kalman_ntz.domain.types import (
@@ -10,7 +11,9 @@ from bocpd_kalman_ntz.domain.types import (
     InstrumentSpec,
     OrderIntent,
     OrderResult,
+    OrderSide,
     PositionSnapshot,
+    TradingStopSyncResult,
 )
 
 
@@ -71,6 +74,20 @@ class ExecutionPort(Protocol):
         dry_run: bool = True,
     ) -> OrderResult:
         """Submit order with server-side catastrophe stopLoss (or simulate when dry_run=True)."""
+        ...
+
+    def set_trading_stop(
+        self,
+        symbol: str,
+        side: OrderSide,
+        stop_loss_price: Decimal,
+        spec: InstrumentSpec,
+        prev_stop_loss: Decimal | None = None,
+        mark_price: Decimal | None = None,
+        position_idx: int = 0,
+        dry_run: bool = True,
+    ) -> TradingStopSyncResult:
+        """Synchronize position-level stopLoss (or simulate when dry_run=True)."""
         ...
 
 

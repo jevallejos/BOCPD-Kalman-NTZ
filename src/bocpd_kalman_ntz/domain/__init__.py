@@ -26,6 +26,7 @@ from bocpd_kalman_ntz.domain.types import (
     PortfolioDecision,
     PositionSnapshot,
     RebalanceAction,
+    TradingStopSyncResult,
     VolatilityState,
     VolatilityStep,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "RiskGateViolationError",
     "StateCorruptionError",
     "StateStorePort",
+    "TradingStopSyncResult",
     "VolatilityState",
     "VolatilityStep",
 ]

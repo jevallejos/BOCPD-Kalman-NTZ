@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 
+from bocpd_kalman_ntz.domain.errors import RiskGateViolationError
+
 
 class OrderSide(StrEnum):
     """Bybit V5 directional order side."""
@@ -190,6 +192,20 @@ class OrderResult:
 
 
 @dataclass(frozen=True, slots=True)
+class TradingStopSyncResult:
+    """Outcome of a Bybit V5 position trading-stop synchronization call."""
+
+    symbol: str
+    side: OrderSide
+    prev_stop_loss: Decimal | None
+    target_stop_loss: Decimal
+    rel_diff: float | None
+    status: str
+    dry_run: bool
+    raw_response: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
 class PositionSnapshot:
     """Reconciled live or demo perpetual position snapshot."""
 
@@ -197,9 +213,27 @@ class PositionSnapshot:
     side: str
     size: Decimal
     entry_price: Decimal
-    mark_price: Decimal
-    stop_loss: Decimal | None
-    unrealized_pnl: Decimal
+    mark_price: Decimal | None = None
+    stop_loss: Decimal | None = None
+    unrealized_pnl: Decimal = Decimal("0")
+    stop_loss_price: Decimal | None = None
+    leverage: Decimal | None = None
+    position_idx: int = 0
+
+    def __post_init__(self) -> None:
+        if self.stop_loss is None and self.stop_loss_price is not None:
+            object.__setattr__(self, "stop_loss", self.stop_loss_price)
+        elif self.stop_loss_price is None and self.stop_loss is not None:
+            object.__setattr__(self, "stop_loss_price", self.stop_loss)
+        elif (
+            self.stop_loss is not None
+            and self.stop_loss_price is not None
+            and self.stop_loss != self.stop_loss_price
+        ):
+            raise RiskGateViolationError(
+                f"Conflicting stop_loss ({self.stop_loss}) and "
+                f"stop_loss_price ({self.stop_loss_price}) for {self.symbol!r}."
+            )
 
 
 @dataclass(frozen=True, slots=True)

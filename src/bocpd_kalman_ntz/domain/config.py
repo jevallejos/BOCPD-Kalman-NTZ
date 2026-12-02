@@ -94,6 +94,7 @@ class EngineConfig:
     http_timeout_seconds: float = 30.0
     sl_trigger_by: str = "MarkPrice"
     min_demo_equity_warning_usdt: float = 25000.0
+    stop_sync_min_rel_diff: float = 0.0025
 
     def __post_init__(self) -> None:
         if not self.symbols or len(set(self.symbols)) != len(self.symbols):
@@ -138,6 +139,7 @@ class EngineConfig:
             ("extra_cost_rate", self.extra_cost_rate),
             ("http_timeout_seconds", self.http_timeout_seconds),
             ("min_demo_equity_warning_usdt", self.min_demo_equity_warning_usdt),
+            ("stop_sync_min_rel_diff", self.stop_sync_min_rel_diff),
         )
         for name, value in float_fields:
             _require_finite(name, value)
@@ -214,6 +216,13 @@ class EngineConfig:
         if self.min_demo_equity_warning_usdt <= 0.0:
             raise RiskGateViolationError(
                 "min_demo_equity_warning_usdt must be strictly positive."
+            )
+        if isinstance(self.stop_sync_min_rel_diff, bool) or not (
+            0.0 <= self.stop_sync_min_rel_diff < 0.50
+        ):
+            raise RiskGateViolationError(
+                "stop_sync_min_rel_diff must satisfy 0.0 <= value < 0.50, "
+                f"got {self.stop_sync_min_rel_diff!r}."
             )
 
     @property

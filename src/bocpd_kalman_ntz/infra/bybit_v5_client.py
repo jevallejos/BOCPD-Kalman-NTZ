@@ -26,6 +26,7 @@ from bocpd_kalman_ntz.domain.types import (
     OrderResult,
     OrderSide,
     PositionSnapshot,
+    TradingStopSyncResult,
 )
 
 _BYBIT_KLINE_LIMIT = 1000
@@ -35,6 +36,9 @@ _MS_PER_SECOND = 1000
 _NS_PER_MS = 1_000_000
 _MINUTES_PER_DAY = 1440
 _MS_PER_MINUTE = 60_000
+_OK_RET_CODES: frozenset[int] = frozenset({0})
+_BYBIT_RETCODE_NOT_MODIFIED = 34040
+_TRADING_STOP_ALLOWED_RET_CODES: frozenset[int] = frozenset({0, _BYBIT_RETCODE_NOT_MODIFIED})
 
 
 def sign_bybit_v5_request(
@@ -136,6 +140,38 @@ def _parse_decimal(raw: object, field_name: str, endpoint: str) -> Decimal:
             f"Non-finite Decimal field '{field_name}' on {endpoint}: {raw!r}."
         )
     return dec
+
+
+def _parse_optional_positive_decimal(
+    raw: object,
+    field_name: str,
+    endpoint: str,
+) -> Decimal | None:
+    if raw is None or raw == "":
+        return None
+    parsed = _parse_decimal(raw, field_name, endpoint)
+    if parsed <= Decimal("0"):
+        return None
+    return parsed
+
+
+def _quantize_stop_loss(
+    stop_loss_price: Decimal,
+    side: OrderSide,
+    tick_size: Decimal,
+    label: str,
+) -> Decimal:
+    if not stop_loss_price.is_finite() or stop_loss_price <= Decimal("0"):
+        raise NumericalInstabilityError(
+            f"{label} must be finite and > 0, got {stop_loss_price!r}."
+        )
+    sl_rounding = ROUND_DOWN if side == OrderSide.BUY else ROUND_UP
+    q_sl = quantize_decimal(stop_loss_price, tick_size, sl_rounding)
+    if q_sl <= Decimal("0"):
+        raise NumericalInstabilityError(
+            f"Quantized {label} must remain > 0, got {q_sl!r}."
+        )
+    return q_sl
 
 
 def _parse_int(raw: object, field_name: str, endpoint: str) -> int:
@@ -266,6 +302,13 @@ class BybitV5Client:
         self._public_client.close()
         self._demo_client.close()
 
+    def _ensure_demo_trading_url(self) -> None:
+        expected_demo_url = self._config.bybit_demo_url.rstrip("/")
+        if self._trading_base_url != expected_demo_url:
+            raise RiskGateViolationError(
+                f"Refusing execution outside Bybit Demo endpoint '{expected_demo_url}'."
+            )
+
     def _request_json(
         self,
         client: httpx.Client,
@@ -275,6 +318,7 @@ class BybitV5Client:
         params: dict[str, str] | None = None,
         body_str: str | None = None,
         signed: bool = False,
+        allowed_ret_codes: frozenset[int] = _OK_RET_CODES,
     ) -> dict[str, object]:
         if self._request_pause_seconds > 0.0:
             time.sleep(self._request_pause_seconds)
@@ -334,7 +378,7 @@ class BybitV5Client:
         if (
             not isinstance(ret_code_raw, int)
             or isinstance(ret_code_raw, bool)
-            or ret_code_raw != 0
+            or ret_code_raw not in allowed_ret_codes
         ):
             ret_code_val = (
                 ret_code_raw
@@ -714,14 +758,26 @@ class BybitV5Client:
                 if entry_raw in (None, ""):
                     entry_raw = item.get("entryPrice")
                 entry_price = _parse_decimal(entry_raw, "avgPrice", endpoint)
-                mark_price = _parse_decimal(item.get("markPrice"), "markPrice", endpoint)
+                mark_price = _parse_optional_positive_decimal(
+                    item.get("markPrice"), "markPrice", endpoint
+                )
+                stop_loss = _parse_optional_positive_decimal(
+                    item.get("stopLoss"), "stopLoss", endpoint
+                )
+                leverage = _parse_optional_positive_decimal(
+                    item.get("leverage"), "leverage", endpoint
+                )
 
-                sl_raw = item.get("stopLoss")
-                stop_loss: Decimal | None
-                if sl_raw in (None, "", "0", "0.0"):
-                    stop_loss = None
+                pos_idx_raw = item.get("positionIdx")
+                if pos_idx_raw is None or pos_idx_raw == "":
+                    position_idx = 0
                 else:
-                    stop_loss = _parse_decimal(sl_raw, "stopLoss", endpoint)
+                    position_idx = _parse_int(pos_idx_raw, "positionIdx", endpoint)
+                    if position_idx < 0:
+                        raise ExchangeProtocolError(
+                            f"Negative positionIdx for {sym!r}: {position_idx}.",
+                            endpoint=endpoint,
+                        )
 
                 pnl_raw = item.get("unrealisedPnl")
                 if pnl_raw in (None, ""):
@@ -736,6 +792,9 @@ class BybitV5Client:
                     mark_price=mark_price,
                     stop_loss=stop_loss,
                     unrealized_pnl=unrealized_pnl,
+                    stop_loss_price=stop_loss,
+                    leverage=leverage,
+                    position_idx=position_idx,
                 )
 
             next_cursor = str(result.get("nextPageCursor") or "")
@@ -774,17 +833,12 @@ class BybitV5Client:
 
         q_sl: Decimal | None = None
         if intent.stop_loss_price is not None:
-            if not intent.stop_loss_price.is_finite() or intent.stop_loss_price <= Decimal("0"):
-                raise NumericalInstabilityError(
-                    f"OrderIntent stop_loss_price must be finite and > 0, "
-                    f"got {intent.stop_loss_price!r}."
-                )
-            sl_rounding = ROUND_DOWN if intent.side == OrderSide.BUY else ROUND_UP
-            q_sl = quantize_decimal(intent.stop_loss_price, spec.tick_size, sl_rounding)
-            if q_sl <= Decimal("0"):
-                raise NumericalInstabilityError(
-                    f"Quantized stop_loss_price must remain > 0, got {q_sl!r}."
-                )
+            q_sl = _quantize_stop_loss(
+                intent.stop_loss_price,
+                intent.side,
+                spec.tick_size,
+                "OrderIntent stop_loss_price",
+            )
 
         return OrderIntent(
             symbol=intent.symbol,
@@ -802,11 +856,7 @@ class BybitV5Client:
         dry_run: bool = True,
     ) -> OrderResult:
         """Simulate order when dry_run=True or transmit strictly to Bybit Demo when unlocked."""
-        expected_demo_url = self._config.bybit_demo_url.rstrip("/")
-        if self._trading_base_url != expected_demo_url:
-            raise RiskGateViolationError(
-                f"Refusing order submission outside Bybit Demo endpoint '{expected_demo_url}'."
-            )
+        self._ensure_demo_trading_url()
         if not intent.qty.is_finite() or intent.qty <= Decimal("0"):
             raise NumericalInstabilityError(
                 f"OrderIntent qty must be finite and > 0, got {intent.qty!r}."
@@ -892,5 +942,122 @@ class BybitV5Client:
             stop_loss_price=intent.stop_loss_price,
             dry_run=False,
             status="SUBMITTED",
+            raw_response=data,
+        )
+
+    def set_trading_stop(
+        self,
+        symbol: str,
+        side: OrderSide,
+        stop_loss_price: Decimal,
+        spec: InstrumentSpec,
+        prev_stop_loss: Decimal | None = None,
+        mark_price: Decimal | None = None,
+        position_idx: int = 0,
+        dry_run: bool = True,
+    ) -> TradingStopSyncResult:
+        """Synchronize position-level stopLoss (or simulate when dry_run=True)."""
+        self._ensure_demo_trading_url()
+        endpoint = "/v5/position/trading-stop"
+
+        if symbol != spec.symbol:
+            raise ExchangeProtocolError(
+                f"Trading-stop symbol {symbol!r} mismatches InstrumentSpec {spec.symbol!r}.",
+                endpoint=endpoint,
+            )
+        if prev_stop_loss is not None and not prev_stop_loss.is_finite():
+            raise NumericalInstabilityError(
+                f"prev_stop_loss must be finite when provided, got {prev_stop_loss!r}."
+            )
+        if mark_price is not None and not mark_price.is_finite():
+            raise NumericalInstabilityError(
+                f"mark_price must be finite when provided, got {mark_price!r}."
+            )
+        if isinstance(position_idx, bool) or position_idx < 0:
+            raise ExchangeProtocolError(
+                f"position_idx must be a non-negative integer, got {position_idx!r}.",
+                endpoint=endpoint,
+            )
+
+        q_sl = _quantize_stop_loss(stop_loss_price, side, spec.tick_size, "stop_loss_price")
+        rel_diff: float | None = (
+            abs(float(q_sl - prev_stop_loss) / float(prev_stop_loss))
+            if prev_stop_loss is not None and prev_stop_loss > Decimal("0")
+            else None
+        )
+
+        if (
+            mark_price is not None
+            and mark_price > Decimal("0")
+            and (
+                (side == OrderSide.BUY and q_sl >= mark_price)
+                or (side == OrderSide.SELL and q_sl <= mark_price)
+            )
+        ):
+            return TradingStopSyncResult(
+                symbol=symbol,
+                side=side,
+                prev_stop_loss=prev_stop_loss,
+                target_stop_loss=q_sl,
+                rel_diff=rel_diff,
+                status="GEOMETRY_BREACH",
+                dry_run=dry_run,
+                raw_response={
+                    "mark_price": format(mark_price, "f"),
+                    "target_stop_loss": format(q_sl, "f"),
+                    "side": side.value,
+                    "positionIdx": position_idx,
+                },
+            )
+
+        payload_dict: dict[str, object] = {
+            "category": self._config.category,
+            "symbol": symbol,
+            "stopLoss": format(q_sl, "f"),
+            "slTriggerBy": self._config.sl_trigger_by,
+            "tpslMode": "Full",
+            "positionIdx": position_idx,
+        }
+
+        if dry_run:
+            return TradingStopSyncResult(
+                symbol=symbol,
+                side=side,
+                prev_stop_loss=prev_stop_loss,
+                target_stop_loss=q_sl,
+                rel_diff=rel_diff,
+                status="DRY_RUN_SIMULATED",
+                dry_run=True,
+                raw_response={"dry_run": True, **payload_dict},
+            )
+
+        if not self.has_credentials:
+            raise ExchangeProtocolError(
+                "Cannot synchronize trading stop without Bybit Demo API credentials.",
+                endpoint=endpoint,
+            )
+
+        body_str = json.dumps(payload_dict, separators=(",", ":"))
+        data = self._request_json(
+            self._demo_client,
+            "POST",
+            endpoint,
+            body_str=body_str,
+            signed=True,
+            allowed_ret_codes=_TRADING_STOP_ALLOWED_RET_CODES,
+        )
+        status = (
+            "UNCHANGED_34040"
+            if data.get("retCode") == _BYBIT_RETCODE_NOT_MODIFIED
+            else "UPDATED"
+        )
+        return TradingStopSyncResult(
+            symbol=symbol,
+            side=side,
+            prev_stop_loss=prev_stop_loss,
+            target_stop_loss=q_sl,
+            rel_diff=rel_diff,
+            status=status,
+            dry_run=False,
             raw_response=data,
         )

@@ -4,7 +4,7 @@ import argparse
 import math
 import os
 import time
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +29,7 @@ from bocpd_kalman_ntz.domain.types import (
     PortfolioDecision,
     PositionSnapshot,
     RebalanceAction,
+    TradingStopSyncResult,
     VolatilityState,
     VolatilityStep,
 )
@@ -48,6 +49,7 @@ from bocpd_kalman_ntz.engine.portfolio_ntz import (
 from bocpd_kalman_ntz.infra.bybit_v5_client import (
     BybitV5Client,
     effective_min_notional_usdt,
+    quantize_decimal,
 )
 from bocpd_kalman_ntz.infra.sqlite_store import SqliteStateStore
 from bocpd_kalman_ntz.math import (
@@ -170,6 +172,24 @@ def _build_rebalance_intents(
     ]
 
 
+def _compute_portfolio_ann_vol(
+    weights: dict[str, float],
+    cov_state: CovarianceState,
+    variances_fallback: dict[str, float],
+    config: EngineConfig,
+) -> float:
+    cov_ann = shrunk_annualized_covariance(
+        cov_state,
+        variances_fallback,
+        config,
+    )
+    w_vec = np.array(
+        [weights[sym] for sym in config.symbols],
+        dtype=np.float64,
+    )
+    return math.sqrt(max(0.0, float(w_vec @ cov_ann @ w_vec)))
+
+
 def _build_idempotent_hold_decision(
     snapshot: EngineSnapshot,
     close_prices: dict[str, float],
@@ -218,16 +238,12 @@ def _build_idempotent_hold_decision(
     variances_fallback = {
         sym: snapshot.volatility_states[sym].sigma ** 2 for sym in config.symbols
     }
-    cov_ann = shrunk_annualized_covariance(
+    portfolio_ann_vol = _compute_portfolio_ann_vol(
+        snapshot.current_weights,
         snapshot.covariance_state,
         variances_fallback,
         config,
     )
-    w_vec = np.array(
-        [snapshot.current_weights[sym] for sym in config.symbols],
-        dtype=np.float64,
-    )
-    portfolio_ann_vol = math.sqrt(max(0.0, float(w_vec @ cov_ann @ w_vec)))
     gross_lev = sum(abs(snapshot.current_weights[s]) for s in config.symbols)
     return PortfolioDecision(
         close_time_ms=snapshot.timestamp_ms,
@@ -545,6 +561,169 @@ def run_single_cycle(
                 result = execution_client.submit_order(quantized, dry_run=dry_run)
                 order_results.append(result)
 
+    stop_sync_results: list[TradingStopSyncResult] = []
+    persisted_weights = dict(decision.final_weights)
+
+    if can_reconcile:
+        submitted_symbols = {r.symbol for r in order_results if r.status == "SUBMITTED"}
+        for sym in symbols:
+            if sym in submitted_symbols:
+                continue
+            final_w = decision.final_weights[sym]
+            stop_val = decision.hard_stop_prices[sym]
+            if abs(final_w) <= config.flat_weight_eps or stop_val is None:
+                continue
+
+            live_pos = positions.get(sym)
+            if live_pos is None or live_pos.size <= Decimal("0"):
+                continue
+
+            expected_side = OrderSide.BUY if final_w > 0.0 else OrderSide.SELL
+            if live_pos.side != expected_side.value:
+                continue
+
+            target_sl = quantize_decimal(
+                Decimal(str(stop_val)),
+                specs[sym].tick_size,
+                ROUND_DOWN if expected_side == OrderSide.BUY else ROUND_UP,
+            )
+            live_sl = live_pos.stop_loss_price
+            geometry_breached = (
+                live_pos.mark_price is not None
+                and live_pos.mark_price > Decimal("0")
+                and (
+                    (expected_side == OrderSide.BUY and target_sl >= live_pos.mark_price)
+                    or (expected_side == OrderSide.SELL and target_sl <= live_pos.mark_price)
+                )
+            )
+            needs_sync = (
+                live_sl is None
+                or live_sl <= Decimal("0")
+                or geometry_breached
+                or abs(float(target_sl - live_sl) / float(live_sl))
+                >= config.stop_sync_min_rel_diff
+            )
+            if not needs_sync:
+                continue
+
+            sync_res = execution_client.set_trading_stop(
+                symbol=sym,
+                side=expected_side,
+                stop_loss_price=Decimal(str(stop_val)),
+                spec=specs[sym],
+                prev_stop_loss=live_sl,
+                mark_price=live_pos.mark_price,
+                position_idx=live_pos.position_idx,
+                dry_run=dry_run,
+            )
+            stop_sync_results.append(sync_res)
+
+            if sync_res.status == "GEOMETRY_BREACH":
+                store.append_forensic_event(
+                    {
+                        "event": "TRADING_STOP_GEOMETRY_BREACH",
+                        "confirm_demo_orders": confirm_demo_orders,
+                        "dry_run": dry_run,
+                        "symbol": sym,
+                        "side": expected_side.value,
+                        "mark_price": (
+                            str(live_pos.mark_price)
+                            if live_pos.mark_price is not None
+                            else None
+                        ),
+                        "target_stop_loss": str(sync_res.target_stop_loss),
+                        "close_time_ms": latest_close_time_ms,
+                    }
+                )
+                emg_side = OrderSide.SELL if expected_side == OrderSide.BUY else OrderSide.BUY
+                emg_ref_price = (
+                    live_pos.mark_price
+                    if (live_pos.mark_price is not None and live_pos.mark_price > Decimal("0"))
+                    else Decimal(str(latest_closes[sym]))
+                )
+                emergency_intent = OrderIntent(
+                    symbol=sym,
+                    side=emg_side,
+                    qty=live_pos.size,
+                    reference_price=emg_ref_price,
+                    stop_loss_price=None,
+                    reduce_only=True,
+                    reason="TRADING_STOP_GEOMETRY_BREACH",
+                )
+                emg_to_submit = execution_client.quantize_order_intent(
+                    emergency_intent,
+                    specs[sym],
+                )
+                if emg_to_submit is None:
+                    q_qty = quantize_decimal(
+                        min(live_pos.size, specs[sym].max_order_qty),
+                        specs[sym].qty_step,
+                        ROUND_DOWN,
+                    )
+                    if q_qty > Decimal("0"):
+                        emg_to_submit = OrderIntent(
+                            symbol=sym,
+                            side=emg_side,
+                            qty=q_qty,
+                            reference_price=emg_ref_price,
+                            stop_loss_price=None,
+                            reduce_only=True,
+                            reason="TRADING_STOP_GEOMETRY_BREACH",
+                        )
+                if emg_to_submit is not None:
+                    emg_result = execution_client.submit_order(emg_to_submit, dry_run=dry_run)
+                    order_results.append(emg_result)
+                    if emg_result.status == "SUBMITTED":
+                        persisted_weights[sym] = 0.0
+            else:
+                store.append_forensic_event(
+                    {
+                        "event": "TRADING_STOP_SYNCED",
+                        "confirm_demo_orders": confirm_demo_orders,
+                        "dry_run": dry_run,
+                        "symbol": sym,
+                        "side": expected_side.value,
+                        "prev_stop_loss": (
+                            str(sync_res.prev_stop_loss)
+                            if sync_res.prev_stop_loss is not None
+                            else None
+                        ),
+                        "new_stop_loss": str(sync_res.target_stop_loss),
+                        "rel_diff": sync_res.rel_diff,
+                        "status": sync_res.status,
+                        "close_time_ms": latest_close_time_ms,
+                    }
+                )
+
+    if persisted_weights != decision.final_weights:
+        updated_hard_stops = {
+            s: (
+                None
+                if abs(persisted_weights[s]) <= config.flat_weight_eps
+                else decision.hard_stop_prices[s]
+            )
+            for s in symbols
+        }
+        updated_ann_vol = _compute_portfolio_ann_vol(
+            persisted_weights,
+            cov_state,
+            {s: latest_vol_steps[s].sigma_curr ** 2 for s in symbols},
+            config,
+        )
+        updated_gross_lev = sum(abs(persisted_weights[s]) for s in symbols)
+        decision = PortfolioDecision(
+            close_time_ms=decision.close_time_ms,
+            signals=decision.signals,
+            target_weights=decision.target_weights,
+            prev_weights=decision.prev_weights,
+            final_weights=persisted_weights,
+            ntz_deltas=decision.ntz_deltas,
+            actions=decision.actions,
+            hard_stop_prices=updated_hard_stops,
+            portfolio_ann_vol=updated_ann_vol,
+            gross_leverage=updated_gross_lev,
+        )
+
     new_snapshot = EngineSnapshot(
         timestamp_ms=latest_close_time_ms,
         volatility_states=vol_states,
@@ -552,7 +731,7 @@ def run_single_cycle(
         kalman_states=kalman_states,
         covariance_state=cov_state,
         funding_ewmas=funding_ewmas,
-        current_weights=decision.final_weights,
+        current_weights=persisted_weights,
         target_weights=decision.target_weights,
         sigma_w_sq=new_sigma_w_sq,
         baseline_states=baseline_states,
@@ -569,7 +748,7 @@ def run_single_cycle(
             "reconciled": can_reconcile,
             "equity": str(balance.equity),
             "target_weights": decision.target_weights,
-            "final_weights": decision.final_weights,
+            "final_weights": persisted_weights,
             "baseline_weights": baseline_weights,
             "actions": {sym: decision.actions[sym].value for sym in symbols},
             "hard_stop_prices": decision.hard_stop_prices,
@@ -588,6 +767,20 @@ def run_single_cycle(
                     "status": r.status,
                 }
                 for r in order_results
+            ],
+            "stop_syncs": [
+                {
+                    "symbol": s.symbol,
+                    "side": s.side.value,
+                    "prev_stop_loss": (
+                        str(s.prev_stop_loss) if s.prev_stop_loss is not None else None
+                    ),
+                    "target_stop_loss": str(s.target_stop_loss),
+                    "rel_diff": s.rel_diff,
+                    "dry_run": s.dry_run,
+                    "status": s.status,
+                }
+                for s in stop_sync_results
             ],
         }
     )

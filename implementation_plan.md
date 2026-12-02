@@ -322,3 +322,64 @@ All dataclasses are `@dataclass(frozen=True, slots=True)` using pure stdlib type
 | **Agent 2** | Long-Horizon 5-Year OOS Audit Runner | `src/bocpd_kalman_ntz/app/phase06_long_horizon_audit.py` |
 | **Agent 3** | Adversarial QA & Verification Engineer | `tests/test_phase06_long_horizon_and_static_band.py` |
 | **Agent 4** | Forensic Technical Scribe | `DOCS/PHASE_0_6_LONG_HORIZON_CLOSURE_REPORT.md`, `DOCS/INDEX.md` |
+
+---
+
+## 7. Phase 1.1 Contract Addendum (Live `trading-stop` Synchronization)
+
+### 7.1 Zero Mathematical Deviation & Minimum Scope Invariant
+- All Phase 0, Phase 0.5, and Phase 0.6 frozen mathematical parameters in `EngineConfig` (`lambda_haz=60.0`, `phi=0.96`, `delta_max=0.15`, `sigma_target=0.20`, `hard_stop_sigma_mult=4.5`, etc.) and all modules under `math/` and `engine/` remain strictly unaltered.
+- Synchronization via `POST /v5/position/trading-stop` covers open positions when no `SUBMITTED` order was sent for that symbol on the current bar (`HOLD_NTZ`, `BLOCKED_FRICTION_GATE`, and `REBALANCE` skipped below minimum thresholds), preserving single-source quantization (`quantize_decimal`: `ROUND_DOWN` for `Buy`, `ROUND_UP` for `Sell`), HMAC-SHA256 signing, and `_request_json`.
+
+### 7.2 Frozen `domain/config.py` Addition
+- `stop_sync_min_rel_diff: float = 0.0025` (`25 bps` relative dead-band for stop updates):
+  - Validated in `EngineConfig.__post_init__`: must be non-`bool`, finite, and satisfy `0.0 <= stop_sync_min_rel_diff < 0.50` (`RiskGateViolationError` otherwise).
+
+### 7.3 Frozen `domain/types.py` & `domain/ports.py` Contracts
+- Backward-compatible extension of `@dataclass(frozen=True, slots=True) class PositionSnapshot` preserving the 7 positional fields `(symbol, side, size, entry_price, mark_price, stop_loss, unrealized_pnl)` with defaults on `(mark_price, stop_loss, unrealized_pnl)` and appending:
+  - `stop_loss_price: Decimal | None = None` (synced bidirectionally with `stop_loss` in `__post_init__`; conflicting non-`None` values raise `RiskGateViolationError`)
+  - `leverage: Decimal | None = None`
+  - `position_idx: int = 0`
+- New `@dataclass(frozen=True, slots=True) class TradingStopSyncResult` (exported in `domain/__init__.py`):
+  - `symbol: str`, `side: OrderSide`, `prev_stop_loss: Decimal | None`, `target_stop_loss: Decimal`, `rel_diff: float | None`, `status: str` (`"UPDATED"`, `"UNCHANGED_34040"`, `"DRY_RUN_SIMULATED"`, `"GEOMETRY_BREACH"`), `dry_run: bool`, `raw_response: dict[str, object]`.
+- Extended `ExecutionPort` protocol (`domain/ports.py`):
+  ```python
+  def set_trading_stop(
+      self,
+      symbol: str,
+      side: OrderSide,
+      stop_loss_price: Decimal,
+      spec: InstrumentSpec,
+      prev_stop_loss: Decimal | None = None,
+      mark_price: Decimal | None = None,
+      position_idx: int = 0,
+      dry_run: bool = True,
+  ) -> TradingStopSyncResult:
+      ...
+  ```
+
+### 7.4 Dead-Band, Missing-Stop Bypass, `retCode 34040`, `MarkPrice` Geometry Guard & Emergency Close
+- **Dead-band & missing-stop bypass (`app/runner.py`):** When `can_reconcile=True` and `sym` has no `SUBMITTED` order in the current cycle, `abs(final_weights[sym]) > flat_weight_eps`, `hard_stop_prices[sym] is not None`, `live_pos.size > 0`, and `live_pos.side` matches `final_weights[sym]` sign:
+  - Quantize `target_sl` via `quantize_decimal(..., specs[sym].tick_size, ROUND_DOWN if BUY else ROUND_UP)`.
+  - Synchronize if and only if:
+    1. `live_pos.stop_loss_price is None or live_pos.stop_loss_price <= 0` (missing-stop bypass), OR
+    2. `MarkPrice` geometry is already breached (`q_sl >= mark_price` for `Buy`, `q_sl <= mark_price` for `Sell`), OR
+    3. `abs(float(target_sl - live_sl) / float(live_sl)) >= config.stop_sync_min_rel_diff` (`25 bps`).
+- **Adapter execution & protocol handling (`infra/bybit_v5_client.py`):**
+  - Enforces Demo URL (`https://api-demo.bybit.com`) via `_ensure_demo_trading_url()` (`RiskGateViolationError` otherwise).
+  - Evaluates `MarkPrice` geometry BEFORE `dry_run` and POST: if `mark_price is not None and mark_price > 0` and (`(side == OrderSide.BUY and q_sl >= mark_price)` or `(side == OrderSide.SELL and q_sl <= mark_price)`), executes **zero POSTs** and returns `status="GEOMETRY_BREACH"`.
+  - When `dry_run=True`: executes **zero POSTs** and returns `status="DRY_RUN_SIMULATED"` with the projected payload in `raw_response`.
+  - When `dry_run=False`: sends compact signed JSON POST to `/v5/position/trading-stop` with strict payload `{"category": category, "symbol": symbol, "stopLoss": format(q_sl, "f"), "slTriggerBy": sl_trigger_by, "tpslMode": "Full", "positionIdx": position_idx}` (strictly zero take-profit keys). Accepts `retCode == 0` (`"UPDATED"`) and `retCode == 34040` (`"UNCHANGED_34040"`); any other non-zero `retCode` or HTTP error raises `ExchangeProtocolError`.
+- **Emergency close on `GEOMETRY_BREACH` (`app/runner.py`):**
+  - Logs forensic event `TRADING_STOP_GEOMETRY_BREACH` (`confirm_demo_orders`, `dry_run`, `symbol`, `side`, `mark_price`, `target_stop_loss`, `close_time_ms`).
+  - Submits opposite-side `reduce_only=True` close order for `live_pos.size` (`stop_loss_price=None`, respecting `dry_run`), and if `status == "SUBMITTED"`, updates `final_weights[sym] = 0.0` in the persisted `EngineSnapshot` and `CYCLE_EXECUTED` payload.
+  - Normal sync outcomes log `TRADING_STOP_SYNCED` and append to `CYCLE_EXECUTED["stop_syncs"]`.
+
+### 7.5 Phase 1.1 Disjoint File Ownership Table
+
+| Agent | Role | Exclusive File Ownership |
+| :--- | :--- | :--- |
+| **Agent 0** | Lead Architect & Integrator | `implementation_plan.md`, `src/bocpd_kalman_ntz/domain/config.py`, `src/bocpd_kalman_ntz/domain/types.py`, `src/bocpd_kalman_ntz/domain/ports.py`, `src/bocpd_kalman_ntz/domain/__init__.py` |
+| **Agent 2** | Bybit V5 Trading-Stop & Runner Sync | `src/bocpd_kalman_ntz/infra/bybit_v5_client.py`, `src/bocpd_kalman_ntz/app/runner.py` |
+| **Agent 3** | Adversarial QA & Verification Engineer | `tests/test_phase11_trading_stop_sync.py` |
+| **Agent 4** | Forensic Technical Scribe | `DOCS/PHASE_1_1_TRADING_STOP_SYNC_REPORT.md`, `DOCS/INDEX.md` |
