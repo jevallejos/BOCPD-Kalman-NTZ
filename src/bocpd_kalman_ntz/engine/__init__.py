@@ -3,6 +3,7 @@
 from bocpd_kalman_ntz.engine.ablation_stats import (
     compute_ntz_saturation_stats,
     jobson_korkie_memmel_test,
+    ledoit_wolf_sharpe_hac_test,
     newey_west_hac_ttest,
 )
 from bocpd_kalman_ntz.engine.baseline_shadow import (
@@ -35,6 +36,7 @@ __all__ = [
     "initial_baseline_state",
     "initial_covariance_state",
     "jobson_korkie_memmel_test",
+    "ledoit_wolf_sharpe_hac_test",
     "newey_west_hac_ttest",
     "shrunk_annualized_covariance",
     "update_baseline_asset",

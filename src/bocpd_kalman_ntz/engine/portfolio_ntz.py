@@ -334,8 +334,9 @@ def apply_ntz_control(
     cov_ann: NDArray[np.float64],
     config: EngineConfig,
     mu_net_by_symbol: dict[str, float] | None = None,
+    fixed_delta: float | None = None,
 ) -> NtzControlResult:
-    """Apply cubic NTZ, optional 3x friction gate, post-NTZ risk budget, and hard stops."""
+    """Apply cubic or fixed NTZ, optional 3x friction gate, risk budget, and hard stops."""
     if symbols != config.symbols:
         raise RiskGateViolationError(
             f"symbols {symbols} do not match config.symbols {config.symbols}."
@@ -361,6 +362,13 @@ def apply_ntz_control(
                 f"curr={sigma_curr[sym]}."
             )
 
+    if fixed_delta is not None and (
+        isinstance(fixed_delta, bool) or not math.isfinite(fixed_delta) or fixed_delta <= 0.0
+    ):
+        raise NumericalInstabilityError(
+            f"fixed_delta must be finite and strictly positive, got {fixed_delta!r}."
+        )
+
     new_sigma_w_sq: dict[str, float] = {}
     ntz_deltas: dict[str, float] = {}
     cand_weights: dict[str, float] = {}
@@ -376,13 +384,16 @@ def apply_ntz_control(
         )
         new_sigma_w_sq[sym] = sw2
 
-        delta_t = compute_ntz_band(
-            config.c_eff,
-            sw2,
-            config.risk_aversion_gamma,
-            sigma_curr[sym],
-            config,
-        )
+        if fixed_delta is not None:
+            delta_t = float(fixed_delta)
+        else:
+            delta_t = compute_ntz_band(
+                config.c_eff,
+                sw2,
+                config.risk_aversion_gamma,
+                sigma_curr[sym],
+                config,
+            )
         ntz_deltas[sym] = delta_t
 
         prev_w = float(prev_weights[sym])

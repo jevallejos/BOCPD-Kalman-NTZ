@@ -232,3 +232,93 @@ All dataclasses are `@dataclass(frozen=True, slots=True)` using pure stdlib type
 | **Agent 2** | Execution Hardening & Reusable NTZ Kernel | `src/bocpd_kalman_ntz/engine/portfolio_ntz.py`, `src/bocpd_kalman_ntz/infra/bybit_v5_client.py`, `src/bocpd_kalman_ntz/app/runner.py` |
 | **Agent 3** | Adversarial QA & Red-Team Engineer | `tests/test_phase05_ablation_and_stopout.py` |
 | **Agent 4** | Forensic Technical Scribe | `DOCS/PHASE_0_5_ABLATION_CLOSURE_REPORT.md`, `DOCS/INDEX.md` |
+
+---
+
+## 6. Phase 0.6 Contract Addendum (5-Year Multi-Regime Audit, Fine Plateau, Static-Band Control & Ledoit-Wolf HAC)
+
+### 6.1 Dedicated 5-Year Cache & Zero-Deviation Rule
+- All Phase 0 and Phase 0.5 frozen defaults in `EngineConfig` (`delta_max=0.15`, `lambda_haz=60.0`, `sigma_target=0.20`, etc.) remain strictly unaltered.
+- `data/market_cache.sqlite` (backing Phase 0 and Phase 0.5 3-year reproducibility) MUST NOT be modified or overwritten. The 5-year audit syncs strictly into `data/market_cache_5y.sqlite`.
+- All 35 existing Phase 0 + 0.5 tests must continue passing without modifying their expectations.
+
+### 6.2 Frozen `engine/portfolio_ntz.py` Static-Band Extension
+- Extended signature of `apply_ntz_control`:
+  ```python
+  def apply_ntz_control(
+      symbols: tuple[str, ...],
+      target_weights: dict[str, float],
+      prev_weights: dict[str, float],
+      prev_target_weights: dict[str, float],
+      sigma_w_sq: dict[str, float],
+      sigma_curr: dict[str, float],
+      sigma_prev: dict[str, float],
+      close_prices: dict[str, float],
+      cov_ann: NDArray[np.float64],
+      config: EngineConfig,
+      mu_net_by_symbol: dict[str, float] | None = None,
+      fixed_delta: float | None = None,
+  ) -> NtzControlResult:
+  ```
+- Validation & Semantics:
+  - When `fixed_delta is not None`: if `isinstance(fixed_delta, bool)` or `not math.isfinite(fixed_delta)` or `fixed_delta <= 0.0`, raise `NumericalInstabilityError`.
+  - When `fixed_delta is not None`: set `delta_t = float(fixed_delta)` for every symbol without invoking `compute_ntz_band`. Keep the `sigma_w_sq` update, partial rebalance to nearest band edge, `3x` friction gate (only when `mu_net_by_symbol is not None`), post-NTZ `enforce_risk_budget` + `RebalanceAction.RISK_CLAMP`, and `compute_hard_stop_price` identical.
+  - Default `fixed_delta=None` preserves bitwise parity with Phase 0.5; `compute_portfolio_decision` remains unaltered.
+
+### 6.3 Frozen `engine/ablation_stats.py` Ledoit-Wolf (2008) HAC Sharpe Test
+- Exact signature:
+  ```python
+  def ledoit_wolf_sharpe_hac_test(
+      returns_a: Sequence[float] | NDArray[np.float64],
+      returns_b: Sequence[float] | NDArray[np.float64],
+      bars_per_year: int = 2190,
+      max_lag: int | None = None,
+      eps: float = 1e-12,
+  ) -> tuple[float, float, float, int]:
+  ```
+- Mathematical specification (Ledoit & Wolf, 2008, *Robust Performance Hypothesis Testing with the Sharpe Ratio*):
+  - Sample moments: $\hat{\mu}_i = \frac{1}{T}\sum_{t=1}^T r_{i,t}$, $\hat{\gamma}_i = \frac{1}{T}\sum_{t=1}^T r_{i,t}^2$, centered variance $v_i = \frac{1}{T}\sum_{t=1}^T (r_{i,t} - \hat{\mu}_i)^2$ (numerically stable equivalent of $\hat{\gamma}_i - \hat{\mu}_i^2$), $\hat{\sigma}_i = \sqrt{v_i}$, and per-bar Sharpe $\text{SR}_i = \hat{\mu}_i / \hat{\sigma}_i$.
+  - Degeneracy handling: if both $\hat{\sigma}_a \le \text{eps}$ and $\hat{\sigma}_b \le \text{eps}$, return `(0.0, 0.0, 1.0, lag_used)`; if exactly one $\le \text{eps}$, raise `NumericalInstabilityError`.
+  - Centered 4-dimensional moment vector: $y_t = [r_{a,t} - \hat{\mu}_a,\; r_{b,t} - \hat{\mu}_b,\; r_{a,t}^2 - \hat{\gamma}_a,\; r_{b,t}^2 - \hat{\gamma}_b]^\top$.
+  - 4x4 Bartlett HAC covariance $\hat{\Psi}$: $\hat{\Gamma}_0 = \frac{1}{T} Y^\top Y$; automatic lag `lag_used = min(T - 1, max(0, floor(4 * (T / 100)^(2/9))))` when `max_lag is None` (or `min(T - 1, max_lag)`); $\hat{\Psi} = \hat{\Gamma}_0 + \sum_{k=1}^{L} \left(1 - \frac{k}{L+1}\right) (\hat{\Gamma}_k + \hat{\Gamma}_k^\top)$ where $\hat{\Gamma}_k = \frac{1}{T} Y[k:]^\top Y[:-k]$.
+  - Exact gradient of $f(\mu_a, \mu_b, \gamma_a, \gamma_b) = \frac{\mu_a}{\sqrt{\gamma_a - \mu_a^2}} - \frac{\mu_b}{\sqrt{\gamma_b - \mu_b^2}}$:
+    $$\nabla f = \left[\frac{\hat{\gamma}_a}{\hat{\sigma}_a^3},\; -\frac{\hat{\gamma}_b}{\hat{\sigma}_b^3},\; -\frac{\hat{\mu}_a}{2 \hat{\sigma}_a^3},\; +\frac{\hat{\mu}_b}{2 \hat{\sigma}_b^3}\right]^\top$$
+  - Quadratic form $q = \nabla f^\top \hat{\Psi} \nabla f$: if $|\text{SR}_a - \text{SR}_b| \le \text{eps}$ and $q \le \text{eps}$, return `(0.0, 0.0, 1.0, lag_used)`. Negative-variance safeguard: if $q \le 0.0$, project to `max(float(grad @ gamma_0 @ grad), eps)`.
+  - Per-bar standard error $\text{SE}_{\text{LW}} = \sqrt{\max(q, \text{eps}) / T}$, $z_{\text{LW}} = (\text{SR}_a - \text{SR}_b) / \text{SE}_{\text{LW}}$, two-sided p-value $p = 2\,\Phi(-|z_{\text{LW}}|)$, and annualized Sharpe differential $\Delta \text{SR}_{\text{ann}} = (\text{SR}_a - \text{SR}_b) \sqrt{\text{bars\_per\_year}}$.
+  - Returns `(sr_diff_ann, z_lw, p_value, lag_used)`.
+
+### 6.4 Frozen Algorithmic Cold Verdict Rules Phase 0.6 (`app/phase06_long_horizon_audit.py`)
+- `Phase06VerdictCode = Literal["PROMOTE_BOCPD_KALMAN_NTZ", "SIMPLIFY_TO_STATIC_BAND", "SIMPLIFY_TO_BASELINE_NTZ", "FRAGILE_KNIFE_EDGE_DISCARD", "HOLD_INVESTIGATE"]`.
+- Evaluated over **Continuous OOS 5Y** (`bar 540 -> end`, `liquidate_fold_end=False`):
+  - Fine plateau grid on `A1` (cubic, `base`): `_FINE_DELTA_GRID = (0.06, 0.09, 0.12, 0.15, 0.18, 0.21)`:
+    - `plateau_passing_count = sum(1 for d in _FINE_DELTA_GRID if sharpe(d) >= 0.75 and cagr(d) > 0.0)`
+    - `plateau_count_ok = plateau_passing_count >= 4`
+    - `neighbor_012_ok = sharpe(0.12) >= 0.75`
+    - `neighbor_018_ok = sharpe(0.18) >= 0.75`
+    - `plateau_passed = plateau_count_ok and neighbor_012_ok and neighbor_018_ok`
+  - Statistical superiority (`A1 vs B1`, directional `z > 0` and two-sided `p < 0.10`):
+    - `a1_beats_b1_sig_base = z_lw_base > 0.0 and p_lw_base < 0.10 and z_jkm_base > 0.0 and p_jkm_base < 0.10`
+    - `a1_beats_b1_sig_stress = z_lw_stress > 0.0 and p_lw_stress < 0.10 and z_jkm_stress > 0.0 and p_jkm_stress < 0.10`
+    - `a1_beats_b1_sig_both = a1_beats_b1_sig_base and a1_beats_b1_sig_stress`
+  - Static-band parity (`A1_STATIC (0.15)` vs `A1 (0.15)`):
+    - `static_parity_sr_base = sharpe_a1_static_base >= sharpe_a1_base - 0.05`
+    - `static_parity_dd_base = maxdd_a1_static_base <= maxdd_a1_base + 0.01`
+    - `static_parity_sr_stress = sharpe_a1_static_stress >= sharpe_a1_stress - 0.05`
+    - `static_parity_dd_stress = maxdd_a1_static_stress <= maxdd_a1_stress + 0.01`
+    - `static_parity_both = static_parity_sr_base and static_parity_dd_base and static_parity_sr_stress and static_parity_dd_stress`
+- Strict evaluation priority order:
+  1. `FRAGILE_KNIFE_EDGE_DISCARD`: `not plateau_passed`
+  2. `SIMPLIFY_TO_BASELINE_NTZ`: `sharpe_b1_base >= sharpe_a1_base - 0.10 and sharpe_b1_stress >= sharpe_a1_stress - 0.10 and sharpe_b1_stress > 0.50 and cagr_b1_stress > 0.0`
+  3. `SIMPLIFY_TO_STATIC_BAND`: `plateau_passed and a1_beats_b1_sig_both and static_parity_both`
+  4. `PROMOTE_BOCPD_KALMAN_NTZ`: `plateau_passed and sharpe_a1_base > 0.75 and sharpe_a1_stress > 0.65 and sharpe_a1_base > sharpe_b1_base + 0.20 and sharpe_a1_stress > sharpe_b1_stress + 0.20 and a1_beats_b1_sig_both and (not static_parity_both)`
+  5. `HOLD_INVESTIGATE`: all other outcomes (recording explicit `failed_criteria: list[str]`).
+
+### 6.5 Phase 0.6 Disjoint File Ownership Table
+
+| Agent | Role | Exclusive File Ownership |
+| :--- | :--- | :--- |
+| **Agent 0** | Lead Architect & Integrator | `implementation_plan.md`, `src/bocpd_kalman_ntz/engine/__init__.py` |
+| **Agent 1** | Statistical Physics & Econometrics Engineer | `src/bocpd_kalman_ntz/engine/portfolio_ntz.py`, `src/bocpd_kalman_ntz/engine/ablation_stats.py` |
+| **Agent 2** | Long-Horizon 5-Year OOS Audit Runner | `src/bocpd_kalman_ntz/app/phase06_long_horizon_audit.py` |
+| **Agent 3** | Adversarial QA & Verification Engineer | `tests/test_phase06_long_horizon_and_static_band.py` |
+| **Agent 4** | Forensic Technical Scribe | `DOCS/PHASE_0_6_LONG_HORIZON_CLOSURE_REPORT.md`, `DOCS/INDEX.md` |

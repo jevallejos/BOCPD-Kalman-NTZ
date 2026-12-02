@@ -15,3 +15,4 @@ data/*.sqlite-shm
 data/*.jsonl
 logs/
 *.log
+data/*.json
