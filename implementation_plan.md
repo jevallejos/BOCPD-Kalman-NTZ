@@ -148,3 +148,87 @@ All dataclasses are `@dataclass(frozen=True, slots=True)` using pure stdlib type
 | **Agent 2** | Portfolio & Bybit Adapter Engineer | `src/bocpd_kalman_ntz/engine/__init__.py`, `src/bocpd_kalman_ntz/engine/portfolio_ntz.py`, `src/bocpd_kalman_ntz/engine/baseline_shadow.py`, `src/bocpd_kalman_ntz/infra/__init__.py`, `src/bocpd_kalman_ntz/infra/bybit_v5_client.py`, `src/bocpd_kalman_ntz/infra/sqlite_store.py`, `src/bocpd_kalman_ntz/app/__init__.py`, `src/bocpd_kalman_ntz/app/backtest_walkforward.py`, `src/bocpd_kalman_ntz/app/runner.py` |
 | **Agent 3** | Adversarial QA & Gates Engineer | `tests/test_math_invariants.py`, `tests/test_causality_no_lookahead.py`, `tests/test_ntz_friction_guard.py`, `tests/test_bybit_adapter_mocks.py`, `scripts/verify_gates.ps1` |
 | **Agent 4** | Forensic Technical Scribe | `DOCS/INDEX.md`, `DOCS/PHASE_0_CLOSURE_REPORT.md` |
+
+---
+
+## 5. Phase 0.5 Contract Addendum (Ablation 2x2, Continuous OOS & Stop-Out Hardening)
+
+### 5.1 Hexagonal Boundary Clarification
+- `engine/ablation_stats.py` uses `scipy.stats.norm` (`scipy` is permitted for `engine` in Gate 2: `layer_forbidden_external["engine"] = {"httpx", "sqlite3"}`).
+
+### 5.2 Frozen `domain/config.py` Additions (Zero Phase 0 Parameter Drift)
+- All Phase 0 defaults in `EngineConfig` (`lambda_haz=60.0`, `delta_max=0.15`, `sigma_target=0.20`, etc.) remain unaltered.
+- New fields on `EngineConfig`:
+  - `sl_trigger_by: str = "MarkPrice"` — validated in `__post_init__` to belong to `{"MarkPrice", "LastPrice", "IndexPrice"}` (`RiskGateViolationError` otherwise).
+  - `min_demo_equity_warning_usdt: float = 25000.0` — validated finite and strictly `> 0.0` in `__post_init__`.
+
+### 5.3 Frozen `engine/portfolio_ntz.py` Reusable NTZ Kernel Contract
+- `@dataclass(frozen=True, slots=True) class NtzControlResult`:
+  - `final_weights: dict[str, float]`
+  - `ntz_deltas: dict[str, float]`
+  - `actions: dict[str, RebalanceAction]`
+  - `hard_stop_prices: dict[str, float | None]`
+  - `sigma_w_sq: dict[str, float]`
+  - `portfolio_ann_vol: float`
+  - `gross_leverage: float`
+- Exact public signature:
+  ```python
+  def apply_ntz_control(
+      symbols: tuple[str, ...],
+      target_weights: dict[str, float],
+      prev_weights: dict[str, float],
+      prev_target_weights: dict[str, float],
+      sigma_w_sq: dict[str, float],
+      sigma_curr: dict[str, float],
+      sigma_prev: dict[str, float],
+      close_prices: dict[str, float],
+      cov_ann: NDArray[np.float64],
+      config: EngineConfig,
+      mu_net_by_symbol: dict[str, float] | None = None,
+  ) -> NtzControlResult:
+  ```
+- Behavior:
+  - Updates `sigma_w_sq`, computes cubic `delta_t = compute_ntz_band(...)`, holds `prev_w` when `|target_w - prev_w| <= delta_t`, moves partially to nearest band edge `target_w - copysign(delta_t, target_w - prev_w)` otherwise, applies the `3x` round-trip friction gate ONLY when `mu_net_by_symbol is not None` (never inventing an artificial `mu_net` for `Baseline + NTZ`), runs post-NTZ `enforce_risk_budget` tagging modified legs `RebalanceAction.RISK_CLAMP`, computes `hard_stop_prices` at `4.5 * sigma_{t-1}`, and returns `NtzControlResult`.
+  - `compute_portfolio_decision` delegates directly to `apply_ntz_control` with `mu_net_by_symbol={sym: signals[sym].mu_net for sym in config.symbols}`, guaranteeing exact `0.0` numerical difference vs Phase 0.
+
+### 5.4 Frozen `engine/ablation_stats.py` Statistical Contracts
+- `jobson_korkie_memmel_test(returns_a: Sequence[float] | NDArray[np.float64], returns_b: Sequence[float] | NDArray[np.float64], eps: float = 1e-12, bars_per_year: int = 2190) -> tuple[float, float, float]`:
+  - Uses **per-bar** Sharpe ratios (`sr_a = mean(a) / std(a, ddof=1)`, `sr_b = mean(b) / std(b, ddof=1)`) inside Memmel's (2003) asymptotic variance:
+    `theta = (1.0 / T) * (2.0 * (1.0 - rho) + 0.5 * (sr_a**2 + sr_b**2 - 2.0 * sr_a * sr_b * (rho**2)))`.
+  - Returns `(sr_diff_ann, z_stat, two_sided_p_value)` where `sr_diff_ann = (sr_a - sr_b) * sqrt(bars_per_year)`, `z_stat = (sr_a - sr_b) / sqrt(theta)`, and `two_sided_p_value = 2.0 * float(scipy.stats.norm.sf(abs(z_stat)))`. Identical series (`abs(sr_a - sr_b) <= eps` and `theta <= eps`) return `(0.0, 0.0, 1.0)`.
+- `newey_west_hac_ttest(returns_a: Sequence[float] | NDArray[np.float64], returns_b: Sequence[float] | NDArray[np.float64], max_lag: int | None = None, eps: float = 1e-12, bars_per_year: int = 2190) -> tuple[float, float, float, int]`:
+  - Evaluates $d_t = r_{a,t} - r_{b,t}$, $u_t = d_t - \bar{d}$, automatic lag `lag_used = min(T - 1, max(0, floor(4 * (T / 100)^(2/9))))` when `max_lag is None`, Bartlett kernel `w_k = 1 - k / (lag_used + 1)`, HAC variance `omega = gamma_0 + 2 * sum_{k=1}^{lag_used} w_k * gamma_k`, `se = sqrt(omega / T)`, `t_stat = mean(d) / se`, `two_sided_p_value = 2.0 * float(scipy.stats.norm.sf(abs(t_stat)))`, and `mean_diff_ann = mean(d) * bars_per_year`.
+  - Returns `(mean_diff_ann, t_stat, two_sided_p_value, lag_used)`.
+- `compute_ntz_saturation_stats(deltas: Sequence[float] | NDArray[np.float64], delta_min: float, delta_max: float, tol: float = 1e-12) -> dict[str, float]`:
+  - Returns `{"min": ..., "median": ..., "mean": ..., "max": ..., "pct_at_floor": ..., "pct_at_ceiling": ...}` with percentages in `[0.0, 100.0]`.
+
+### 5.5 Frozen Execution Hardening & Forensic Reconciliation Contracts (`infra/bybit_v5_client.py`, `app/runner.py`)
+- `effective_min_notional_usdt(spec: InstrumentSpec, price: Decimal | float) -> Decimal`:
+  - Returns exact `Decimal` `max(spec.min_notional_value, spec.qty_step * price_dec)`.
+- `BybitV5Client.submit_order`:
+  - Emits `"slTriggerBy": self._config.sl_trigger_by` (`"MarkPrice"`) in live POST payload whenever `intent.stop_loss_price is not None` (and reflects it in dry-run `raw_response`), never emitting take-profit keys.
+- Intrabar Stop-Out Reconciliation (`app/runner.py`):
+  - When `reconciled == True`, reads real live weights from `/v5/position/list` (`live_weights`) and compares against `snapshot.current_weights` (`snapshot_w`) when `snapshot is not None`.
+  - If any symbol satisfies `abs(snapshot_w) > flat_weight_eps` and (`abs(live_w) <= flat_weight_eps` or `snapshot_w * live_w < 0.0` or `abs(live_w - snapshot_w) > max(0.05, 0.50 * abs(snapshot_w))`), emits forensic event:
+    `{"event": "INTRABAR_STOPOUT_DETECTED", "symbol": sym, "snapshot_weight": snapshot_w, "live_weight": live_w, "close_time_ms": latest_close_time_ms}`.
+  - Strictly passes `live_weights` (never stale SQLite weights) as `prev_weights` to `compute_portfolio_decision`.
+- Capital Microstructure Warning (`app/runner.py`):
+  - Emits forensic event `CAPITAL_QUANTIZATION_WARNING` with exact `Decimal` string sizes whenever `equity < Decimal(str(config.min_demo_equity_warning_usdt))` or `Decimal("0.01") * equity < Decimal("2") * effective_min_notional_usdt(spec, close)` for any configured symbol:
+    `{"event": "CAPITAL_QUANTIZATION_WARNING", "close_time_ms": int, "equity_usdt": str, "min_demo_equity_warning_usdt": float, "effective_min_notional_usdt": dict[str, str], "btc_effective_min_notional_usdt": str | None, "one_pct_equity_usdt": str, "reconciled": bool}`.
+- Idempotent No-Op Volatility Telemetry (`_build_idempotent_hold_decision`):
+  - Computes real `portfolio_ann_vol` from `shrunk_annualized_covariance(snapshot.covariance_state, variances_fallback, config)` and `snapshot.current_weights` (instead of `0.0`), and records it in `CYCLE_NOOP_CURRENT`.
+
+### 5.6 Frozen Pre-Committed Cold Verdict Rules (H1–H4) in `app/phase05_ablation.py`
+- `PROMOTE_BOCPD_KALMAN_NTZ`: Continuous OOS `A1` satisfies `sharpe_a1_base > sharpe_b1_base + 0.20`, `sharpe_a1_stress > sharpe_b1_stress + 0.20`, `calmar_a1_base > calmar_b1_base`, `sharpe_a1_stress > 0.50`, `cagr_a1_stress > 0.0`, AND statistical support (`(z_jkm_base > 0 and p_jkm_base < 0.10) or (t_nw_base > 0 and p_nw_base < 0.10)`).
+- `SIMPLIFY_TO_BASELINE_NTZ`: Not promoted above, AND `sharpe_b1_base >= sharpe_a1_base - 0.10`, `sharpe_b1_stress >= sharpe_a1_stress - 0.10`, `sharpe_b1_stress > 0.50`, `cagr_b1_stress > 0.0`.
+- `HOLD_INVESTIGATE`: All other outcomes (e.g., `A1` leads economically without statistical significance `p < 0.10`, or neither clears viability under continuous OOS + stress).
+
+### 5.7 Phase 0.5 Disjoint File Ownership Table
+
+| Agent | Role | Exclusive File Ownership |
+| :--- | :--- | :--- |
+| **Agent 0** | Lead Architect & Integrator | `implementation_plan.md`, `src/bocpd_kalman_ntz/domain/config.py`, `src/bocpd_kalman_ntz/engine/__init__.py`, `src/bocpd_kalman_ntz/infra/__init__.py` |
+| **Agent 1** | Quantitative Ablation & Stats Engineer | `src/bocpd_kalman_ntz/engine/ablation_stats.py`, `src/bocpd_kalman_ntz/app/phase05_ablation.py` |
+| **Agent 2** | Execution Hardening & Reusable NTZ Kernel | `src/bocpd_kalman_ntz/engine/portfolio_ntz.py`, `src/bocpd_kalman_ntz/infra/bybit_v5_client.py`, `src/bocpd_kalman_ntz/app/runner.py` |
+| **Agent 3** | Adversarial QA & Red-Team Engineer | `tests/test_phase05_ablation_and_stopout.py` |
+| **Agent 4** | Forensic Technical Scribe | `DOCS/PHASE_0_5_ABLATION_CLOSURE_REPORT.md`, `DOCS/INDEX.md` |

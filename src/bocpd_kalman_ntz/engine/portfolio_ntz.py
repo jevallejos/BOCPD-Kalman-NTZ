@@ -1,6 +1,7 @@
 """Multi-asset portfolio targeting, covariance shrinkage, and cubic NTZ control."""
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
@@ -308,6 +309,133 @@ def compute_hard_stop_price(
     return stop_price
 
 
+@dataclass(frozen=True, slots=True)
+class NtzControlResult:
+    """Output of the reusable cubic No-Trade Zone and post-NTZ risk-budget kernel."""
+
+    final_weights: dict[str, float]
+    ntz_deltas: dict[str, float]
+    actions: dict[str, RebalanceAction]
+    hard_stop_prices: dict[str, float | None]
+    sigma_w_sq: dict[str, float]
+    portfolio_ann_vol: float
+    gross_leverage: float
+
+
+def apply_ntz_control(
+    symbols: tuple[str, ...],
+    target_weights: dict[str, float],
+    prev_weights: dict[str, float],
+    prev_target_weights: dict[str, float],
+    sigma_w_sq: dict[str, float],
+    sigma_curr: dict[str, float],
+    sigma_prev: dict[str, float],
+    close_prices: dict[str, float],
+    cov_ann: NDArray[np.float64],
+    config: EngineConfig,
+    mu_net_by_symbol: dict[str, float] | None = None,
+) -> NtzControlResult:
+    """Apply cubic NTZ, optional 3x friction gate, post-NTZ risk budget, and hard stops."""
+    if symbols != config.symbols:
+        raise RiskGateViolationError(
+            f"symbols {symbols} do not match config.symbols {config.symbols}."
+        )
+    _validate_symbol_mapping(target_weights, symbols, "target_weights")
+    _validate_symbol_mapping(prev_weights, symbols, "prev_weights")
+    _validate_symbol_mapping(prev_target_weights, symbols, "prev_target_weights")
+    _validate_symbol_mapping(sigma_w_sq, symbols, "sigma_w_sq")
+    _validate_symbol_mapping(sigma_curr, symbols, "sigma_curr")
+    _validate_symbol_mapping(sigma_prev, symbols, "sigma_prev")
+    _validate_symbol_mapping(close_prices, symbols, "close_prices")
+    if mu_net_by_symbol is not None:
+        _validate_symbol_mapping(mu_net_by_symbol, symbols, "mu_net_by_symbol")
+
+    for sym in symbols:
+        if close_prices[sym] <= 0.0:
+            raise NumericalInstabilityError(
+                f"close_prices[{sym!r}] must be strictly positive, got {close_prices[sym]!r}."
+            )
+        if sigma_curr[sym] < config.sigma_min or sigma_prev[sym] < config.sigma_min:
+            raise NumericalInstabilityError(
+                f"Volatility below sigma_min for {sym!r}: prev={sigma_prev[sym]}, "
+                f"curr={sigma_curr[sym]}."
+            )
+
+    new_sigma_w_sq: dict[str, float] = {}
+    ntz_deltas: dict[str, float] = {}
+    cand_weights: dict[str, float] = {}
+    actions: dict[str, RebalanceAction] = {}
+
+    friction_threshold = 2.0 * config.friction_multiplier * config.c_eff
+
+    for sym in symbols:
+        dw = target_weights[sym] - prev_target_weights[sym]
+        sw2 = max(
+            config.sigma_w_sq_min,
+            (1.0 - config.alpha_sigma) * sigma_w_sq[sym] + config.alpha_sigma * (dw * dw),
+        )
+        new_sigma_w_sq[sym] = sw2
+
+        delta_t = compute_ntz_band(
+            config.c_eff,
+            sw2,
+            config.risk_aversion_gamma,
+            sigma_curr[sym],
+            config,
+        )
+        ntz_deltas[sym] = delta_t
+
+        prev_w = float(prev_weights[sym])
+        target_w = target_weights[sym]
+        diff = target_w - prev_w
+
+        if abs(diff) <= delta_t:
+            w_cand = prev_w
+            action = RebalanceAction.HOLD_NTZ
+        else:
+            w_cand = target_w - math.copysign(delta_t, diff)
+            action = RebalanceAction.REBALANCE
+            if mu_net_by_symbol is not None:
+                passes_friction = (abs(mu_net_by_symbol[sym]) * config.h_eff) > friction_threshold
+                if not passes_friction and (
+                    abs(prev_w) <= config.flat_weight_eps or prev_w * w_cand < 0.0
+                ):
+                    w_cand = 0.0
+                    action = RebalanceAction.BLOCKED_FRICTION_GATE
+
+        cand_weights[sym] = w_cand
+        actions[sym] = action
+
+    final_weights = enforce_risk_budget(cand_weights, cov_ann, config)
+    for sym in symbols:
+        if abs(final_weights[sym] - cand_weights[sym]) > config.flat_weight_eps:
+            actions[sym] = RebalanceAction.RISK_CLAMP
+
+    hard_stop_prices = {
+        sym: compute_hard_stop_price(
+            close_prices[sym],
+            sigma_prev[sym],
+            final_weights[sym],
+            config,
+        )
+        for sym in symbols
+    }
+
+    w_final_vec = np.array([final_weights[s] for s in symbols], dtype=np.float64)
+    portfolio_ann_vol = math.sqrt(max(0.0, float(w_final_vec @ cov_ann @ w_final_vec)))
+    gross_leverage = float(np.sum(np.abs(w_final_vec)))
+
+    return NtzControlResult(
+        final_weights=final_weights,
+        ntz_deltas=ntz_deltas,
+        actions=actions,
+        hard_stop_prices=hard_stop_prices,
+        sigma_w_sq=new_sigma_w_sq,
+        portfolio_ann_vol=portfolio_ann_vol,
+        gross_leverage=gross_leverage,
+    )
+
+
 def compute_portfolio_decision(
     close_time_ms: int,
     close_prices: dict[str, float],
@@ -395,79 +523,30 @@ def compute_portfolio_decision(
     sigma_ann_mat = shrunk_annualized_covariance(cov_state, variances_fallback, config)
     target_weights = enforce_risk_budget(raw_weights, sigma_ann_mat, config)
 
-    new_sigma_w_sq: dict[str, float] = {}
-    ntz_deltas: dict[str, float] = {}
-    cand_weights: dict[str, float] = {}
-    actions: dict[str, RebalanceAction] = {}
-
-    friction_threshold = 2.0 * config.friction_multiplier * config.c_eff
-
-    for sym in config.symbols:
-        dw = target_weights[sym] - prev_target_weights[sym]
-        sw2 = max(
-            config.sigma_w_sq_min,
-            (1.0 - config.alpha_sigma) * prev_sigma_w_sq[sym] + config.alpha_sigma * (dw * dw),
-        )
-        new_sigma_w_sq[sym] = sw2
-
-        delta_t = compute_ntz_band(
-            config.c_eff,
-            sw2,
-            config.risk_aversion_gamma,
-            vol_steps[sym].sigma_curr,
-            config,
-        )
-        ntz_deltas[sym] = delta_t
-
-        prev_w = float(prev_weights[sym])
-        target_w = target_weights[sym]
-        diff = target_w - prev_w
-
-        if abs(diff) <= delta_t:
-            w_cand = prev_w
-            action = RebalanceAction.HOLD_NTZ
-        else:
-            w_cand = target_w - math.copysign(delta_t, diff)
-            action = RebalanceAction.REBALANCE
-            passes_friction = (abs(signals[sym].mu_net) * config.h_eff) > friction_threshold
-            if not passes_friction and (
-                abs(prev_w) <= config.flat_weight_eps or prev_w * w_cand < 0.0
-            ):
-                w_cand = 0.0
-                action = RebalanceAction.BLOCKED_FRICTION_GATE
-
-        cand_weights[sym] = w_cand
-        actions[sym] = action
-
-    final_weights = enforce_risk_budget(cand_weights, sigma_ann_mat, config)
-    for sym in config.symbols:
-        if abs(final_weights[sym] - cand_weights[sym]) > config.flat_weight_eps:
-            actions[sym] = RebalanceAction.RISK_CLAMP
-
-    hard_stop_prices = {
-        sym: compute_hard_stop_price(
-            close_prices[sym],
-            vol_steps[sym].sigma_prev,
-            final_weights[sym],
-            config,
-        )
-        for sym in config.symbols
-    }
-
-    w_final_vec = np.array([final_weights[s] for s in config.symbols], dtype=np.float64)
-    portfolio_ann_vol = math.sqrt(max(0.0, float(w_final_vec @ sigma_ann_mat @ w_final_vec)))
-    gross_leverage = float(np.sum(np.abs(w_final_vec)))
+    ntz_result = apply_ntz_control(
+        symbols=config.symbols,
+        target_weights=target_weights,
+        prev_weights=prev_weights,
+        prev_target_weights=prev_target_weights,
+        sigma_w_sq=prev_sigma_w_sq,
+        sigma_curr={sym: vol_steps[sym].sigma_curr for sym in config.symbols},
+        sigma_prev={sym: vol_steps[sym].sigma_prev for sym in config.symbols},
+        close_prices=close_prices,
+        cov_ann=sigma_ann_mat,
+        config=config,
+        mu_net_by_symbol={sym: signals[sym].mu_net for sym in config.symbols},
+    )
 
     decision = PortfolioDecision(
         close_time_ms=close_time_ms,
         signals=signals,
         target_weights=target_weights,
         prev_weights={sym: float(prev_weights[sym]) for sym in config.symbols},
-        final_weights=final_weights,
-        ntz_deltas=ntz_deltas,
-        actions=actions,
-        hard_stop_prices=hard_stop_prices,
-        portfolio_ann_vol=portfolio_ann_vol,
-        gross_leverage=gross_leverage,
+        final_weights=ntz_result.final_weights,
+        ntz_deltas=ntz_result.ntz_deltas,
+        actions=ntz_result.actions,
+        hard_stop_prices=ntz_result.hard_stop_prices,
+        portfolio_ann_vol=ntz_result.portfolio_ann_vol,
+        gross_leverage=ntz_result.gross_leverage,
     )
-    return decision, new_sigma_w_sq
+    return decision, ntz_result.sigma_w_sq

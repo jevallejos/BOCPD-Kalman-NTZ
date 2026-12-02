@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 from bocpd_kalman_ntz.domain.errors import RiskGateViolationError
 
+_VALID_SL_TRIGGER_BY: frozenset[str] = frozenset({"MarkPrice", "LastPrice", "IndexPrice"})
+
 
 def _require_finite(name: str, value: float) -> None:
     if not math.isfinite(value):
@@ -90,6 +92,8 @@ class EngineConfig:
     bybit_demo_url: str = "https://api-demo.bybit.com"
     bybit_recv_window_ms: int = 5000
     http_timeout_seconds: float = 30.0
+    sl_trigger_by: str = "MarkPrice"
+    min_demo_equity_warning_usdt: float = 25000.0
 
     def __post_init__(self) -> None:
         if not self.symbols or len(set(self.symbols)) != len(self.symbols):
@@ -133,6 +137,7 @@ class EngineConfig:
             ("slippage_rate", self.slippage_rate),
             ("extra_cost_rate", self.extra_cost_rate),
             ("http_timeout_seconds", self.http_timeout_seconds),
+            ("min_demo_equity_warning_usdt", self.min_demo_equity_warning_usdt),
         )
         for name, value in float_fields:
             _require_finite(name, value)
@@ -201,6 +206,15 @@ class EngineConfig:
             raise RiskGateViolationError("Walk-forward bar lengths are invalid.")
         if self.bybit_recv_window_ms <= 0 or self.http_timeout_seconds <= 0.0:
             raise RiskGateViolationError("Bybit recv_window and HTTP timeout must be positive.")
+        if self.sl_trigger_by not in _VALID_SL_TRIGGER_BY:
+            raise RiskGateViolationError(
+                f"sl_trigger_by must be one of {sorted(_VALID_SL_TRIGGER_BY)}, "
+                f"got {self.sl_trigger_by!r}."
+            )
+        if self.min_demo_equity_warning_usdt <= 0.0:
+            raise RiskGateViolationError(
+                "min_demo_equity_warning_usdt must be strictly positive."
+            )
 
     @property
     def alpha_sigma(self) -> float:

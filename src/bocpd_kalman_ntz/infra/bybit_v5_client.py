@@ -84,6 +84,34 @@ def quantize_decimal(value: Decimal, step: Decimal, rounding: str) -> Decimal:
     return quantized
 
 
+def effective_min_notional_usdt(spec: InstrumentSpec, price: Decimal | float) -> Decimal:
+    """Return exact Decimal effective minimum notional max(minNotionalValue, qtyStep * price)."""
+    if isinstance(price, bool):
+        raise NumericalInstabilityError(f"price must be Decimal or float, got {price!r}.")
+    if isinstance(price, Decimal):
+        price_dec = price
+    else:
+        try:
+            price_dec = Decimal(str(price))
+        except InvalidOperation as exc:
+            raise NumericalInstabilityError(
+                f"Invalid price for effective min notional: {price!r}."
+            ) from exc
+
+    if not price_dec.is_finite() or price_dec <= Decimal("0"):
+        raise NumericalInstabilityError(f"price must be finite and > 0, got {price_dec!r}.")
+    if not spec.qty_step.is_finite() or spec.qty_step <= Decimal("0"):
+        raise NumericalInstabilityError(
+            f"spec.qty_step must be finite and > 0, got {spec.qty_step!r}."
+        )
+    if not spec.min_notional_value.is_finite() or spec.min_notional_value < Decimal("0"):
+        raise NumericalInstabilityError(
+            f"spec.min_notional_value must be finite and >= 0, got {spec.min_notional_value!r}."
+        )
+
+    return max(spec.min_notional_value, spec.qty_step * price_dec)
+
+
 def _parse_decimal(raw: object, field_name: str, endpoint: str) -> Decimal:
     if raw is None or isinstance(raw, bool):
         raise ExchangeProtocolError(
@@ -816,6 +844,11 @@ class BybitV5Client:
                         if intent.stop_loss_price is not None
                         else None
                     ),
+                    "slTriggerBy": (
+                        self._config.sl_trigger_by
+                        if intent.stop_loss_price is not None
+                        else None
+                    ),
                     "reason": intent.reason,
                 },
             )
@@ -837,6 +870,7 @@ class BybitV5Client:
         }
         if intent.stop_loss_price is not None:
             payload_dict["stopLoss"] = format(intent.stop_loss_price, "f")
+            payload_dict["slTriggerBy"] = self._config.sl_trigger_by
 
         body_str = json.dumps(payload_dict, separators=(",", ":"))
         data = self._request_json(

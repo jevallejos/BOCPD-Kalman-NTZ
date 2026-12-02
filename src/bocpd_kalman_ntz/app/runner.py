@@ -7,6 +7,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
+import numpy as np
 from dotenv import load_dotenv
 
 from bocpd_kalman_ntz.app.backtest_walkforward import align_market_data
@@ -40,10 +41,14 @@ from bocpd_kalman_ntz.engine.portfolio_ntz import (
     compute_hard_stop_price,
     compute_portfolio_decision,
     initial_covariance_state,
+    shrunk_annualized_covariance,
     update_covariance,
     update_funding_ewma,
 )
-from bocpd_kalman_ntz.infra.bybit_v5_client import BybitV5Client
+from bocpd_kalman_ntz.infra.bybit_v5_client import (
+    BybitV5Client,
+    effective_min_notional_usdt,
+)
 from bocpd_kalman_ntz.infra.sqlite_store import SqliteStateStore
 from bocpd_kalman_ntz.math import (
     initial_bocpd_state,
@@ -62,6 +67,10 @@ _DEFAULT_FORENSIC_LOG_PATH = "data/forensic_ledger.jsonl"
 _PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 _MIN_SLEEP_SECONDS = 1.0
 _RUNNER_REQUEST_PAUSE_SECONDS = 0.05
+_STOPOUT_DIVERGENCE_ABS_TOL = 0.05
+_STOPOUT_DIVERGENCE_REL_TOL = 0.50
+_ONE_PCT_DECIMAL = Decimal("0.01")
+_MIN_NOTIONAL_SAFETY_MULT = Decimal("2")
 
 
 def next_4h_close_utc_ms(now_ms: int, config: EngineConfig) -> int:
@@ -206,6 +215,19 @@ def _build_idempotent_hold_decision(
         actions[sym] = RebalanceAction.HOLD_NTZ
         ntz_deltas[sym] = config.delta_min
 
+    variances_fallback = {
+        sym: snapshot.volatility_states[sym].sigma ** 2 for sym in config.symbols
+    }
+    cov_ann = shrunk_annualized_covariance(
+        snapshot.covariance_state,
+        variances_fallback,
+        config,
+    )
+    w_vec = np.array(
+        [snapshot.current_weights[sym] for sym in config.symbols],
+        dtype=np.float64,
+    )
+    portfolio_ann_vol = math.sqrt(max(0.0, float(w_vec @ cov_ann @ w_vec)))
     gross_lev = sum(abs(snapshot.current_weights[s]) for s in config.symbols)
     return PortfolioDecision(
         close_time_ms=snapshot.timestamp_ms,
@@ -216,7 +238,7 @@ def _build_idempotent_hold_decision(
         ntz_deltas=ntz_deltas,
         actions=actions,
         hard_stop_prices=hard_stops,
-        portfolio_ann_vol=0.0,
+        portfolio_ann_vol=portfolio_ann_vol,
         gross_leverage=gross_lev,
     )
 
@@ -312,6 +334,7 @@ def run_single_cycle(
                 "timestamp_ms": assert_snap.timestamp_ms,
                 "server_now_ms": server_now_ms,
                 "confirm_demo_orders": confirm_demo_orders,
+                "portfolio_ann_vol": hold_decision.portfolio_ann_vol,
             }
         )
         return hold_decision
@@ -379,6 +402,7 @@ def run_single_cycle(
         else:
             latest_vol_steps = vol_steps
 
+    latest_close_time_ms = aligned_bars[symbols[0]][final_idx].close_time_ms
     can_reconcile = confirm_demo_orders or not (
         isinstance(execution_client, BybitV5Client) and not execution_client.has_credentials
     )
@@ -391,13 +415,36 @@ def run_single_cycle(
         equity = balance.equity
         if equity <= Decimal("0"):
             raise RiskGateViolationError(f"Reconciled equity must be > 0, got {equity}.")
-        prev_weights_for_decision = {
+        live_weights = {
             sym: float(
                 (_signed_position_qty(positions.get(sym)) * Decimal(str(latest_closes[sym])))
                 / equity
             )
             for sym in symbols
         }
+        if snapshot is not None:
+            for sym in symbols:
+                snapshot_w = snapshot.current_weights[sym]
+                live_w = live_weights[sym]
+                divergence_tol = max(
+                    _STOPOUT_DIVERGENCE_ABS_TOL,
+                    _STOPOUT_DIVERGENCE_REL_TOL * abs(snapshot_w),
+                )
+                if abs(snapshot_w) > config.flat_weight_eps and (
+                    abs(live_w) <= config.flat_weight_eps
+                    or snapshot_w * live_w < 0.0
+                    or abs(live_w - snapshot_w) > divergence_tol
+                ):
+                    store.append_forensic_event(
+                        {
+                            "event": "INTRABAR_STOPOUT_DETECTED",
+                            "symbol": sym,
+                            "snapshot_weight": snapshot_w,
+                            "live_weight": live_w,
+                            "close_time_ms": latest_close_time_ms,
+                        }
+                    )
+        prev_weights_for_decision = live_weights
     else:
         if dry_run_equity <= Decimal("0"):
             raise RiskGateViolationError(
@@ -417,7 +464,32 @@ def run_single_cycle(
             else {sym: 0.0 for sym in symbols}
         )
 
-    latest_close_time_ms = aligned_bars[symbols[0]][final_idx].close_time_ms
+    effective_mins = {
+        sym: effective_min_notional_usdt(specs[sym], Decimal(str(latest_closes[sym])))
+        for sym in symbols
+    }
+    one_pct_equity = _ONE_PCT_DECIMAL * equity
+    if equity < Decimal(str(config.min_demo_equity_warning_usdt)) or any(
+        one_pct_equity < _MIN_NOTIONAL_SAFETY_MULT * effective_mins[sym]
+        for sym in symbols
+    ):
+        store.append_forensic_event(
+            {
+                "event": "CAPITAL_QUANTIZATION_WARNING",
+                "close_time_ms": latest_close_time_ms,
+                "equity_usdt": str(equity),
+                "min_demo_equity_warning_usdt": config.min_demo_equity_warning_usdt,
+                "effective_min_notional_usdt": {
+                    sym: str(effective_mins[sym]) for sym in symbols
+                },
+                "btc_effective_min_notional_usdt": (
+                    str(effective_mins["BTCUSDT"]) if "BTCUSDT" in effective_mins else None
+                ),
+                "one_pct_equity_usdt": str(one_pct_equity),
+                "reconciled": can_reconcile,
+            }
+        )
+
     decision, new_sigma_w_sq = compute_portfolio_decision(
         close_time_ms=latest_close_time_ms,
         close_prices=latest_closes,
