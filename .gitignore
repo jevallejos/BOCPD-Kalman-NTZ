@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+.env.*
+!.env.example
+.agents/mcp_config.json
+data/*.parquet
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.jsonl
+logs/
+*.log

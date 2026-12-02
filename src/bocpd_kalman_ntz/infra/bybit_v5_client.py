@@ -1,0 +1,862 @@
+"""Bybit V5 market data and demo-only execution adapter."""
+
+import hashlib
+import hmac
+import json
+import math
+import time
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, InvalidOperation
+from typing import cast
+from urllib.parse import urlencode
+
+import httpx
+
+from bocpd_kalman_ntz.domain.config import EngineConfig
+from bocpd_kalman_ntz.domain.errors import (
+    ExchangeProtocolError,
+    NumericalInstabilityError,
+    RiskGateViolationError,
+)
+from bocpd_kalman_ntz.domain.types import (
+    AccountBalance,
+    CandleBar,
+    FundingRateRecord,
+    InstrumentSpec,
+    OrderIntent,
+    OrderResult,
+    OrderSide,
+    PositionSnapshot,
+)
+
+_BYBIT_KLINE_LIMIT = 1000
+_BYBIT_FUNDING_LIMIT = 200
+_BYBIT_POSITION_LIMIT = 200
+_MS_PER_SECOND = 1000
+_NS_PER_MS = 1_000_000
+_MINUTES_PER_DAY = 1440
+_MS_PER_MINUTE = 60_000
+
+
+def sign_bybit_v5_request(
+    api_key: str,
+    api_secret: str,
+    timestamp_ms: int,
+    recv_window_ms: int,
+    payload: str,
+) -> dict[str, str]:
+    """Build Bybit V5 HMAC-SHA256 authentication headers for GET query or POST JSON."""
+    if not api_key or not api_secret:
+        raise ExchangeProtocolError(
+            "api_key and api_secret must be non-empty for Bybit V5 request signing."
+        )
+    prehash = f"{timestamp_ms}{api_key}{recv_window_ms}{payload}"
+    signature = hmac.new(
+        api_secret.encode("utf-8"),
+        prehash.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return {
+        "X-BAPI-API-KEY": api_key,
+        "X-BAPI-TIMESTAMP": str(timestamp_ms),
+        "X-BAPI-SIGN": signature,
+        "X-BAPI-RECV-WINDOW": str(recv_window_ms),
+        "X-BAPI-SIGN-TYPE": "2",
+        "Content-Type": "application/json",
+    }
+
+
+def quantize_decimal(value: Decimal, step: Decimal, rounding: str) -> Decimal:
+    """Quantize a finite Decimal value to an exchange step size using explicit rounding."""
+    if not value.is_finite():
+        raise NumericalInstabilityError(f"Decimal value must be finite, got {value!r}.")
+    if not step.is_finite() or step <= Decimal("0"):
+        raise NumericalInstabilityError(
+            f"Quantization step must be finite and > 0, got {step!r}."
+        )
+    try:
+        quantized = value.quantize(step, rounding=rounding)
+    except InvalidOperation as exc:
+        raise NumericalInstabilityError(
+            f"Failed to quantize {value!r} by step {step!r} with rounding {rounding!r}."
+        ) from exc
+    if not quantized.is_finite():
+        raise NumericalInstabilityError(f"Quantized value is non-finite: {quantized!r}.")
+    return quantized
+
+
+def _parse_decimal(raw: object, field_name: str, endpoint: str) -> Decimal:
+    if raw is None or isinstance(raw, bool):
+        raise ExchangeProtocolError(
+            f"Missing or invalid Decimal field '{field_name}' on {endpoint}: {raw!r}.",
+            endpoint=endpoint,
+        )
+    text = str(raw).strip()
+    if not text:
+        raise ExchangeProtocolError(
+            f"Empty Decimal field '{field_name}' on {endpoint}.",
+            endpoint=endpoint,
+        )
+    try:
+        dec = Decimal(text)
+    except InvalidOperation as exc:
+        raise ExchangeProtocolError(
+            f"Malformed Decimal field '{field_name}' on {endpoint}: {raw!r}.",
+            endpoint=endpoint,
+        ) from exc
+    if not dec.is_finite():
+        raise NumericalInstabilityError(
+            f"Non-finite Decimal field '{field_name}' on {endpoint}: {raw!r}."
+        )
+    return dec
+
+
+def _parse_int(raw: object, field_name: str, endpoint: str) -> int:
+    if raw is None or isinstance(raw, bool):
+        raise ExchangeProtocolError(
+            f"Missing or invalid int field '{field_name}' on {endpoint}: {raw!r}.",
+            endpoint=endpoint,
+        )
+    try:
+        return int(str(raw).strip())
+    except ValueError as exc:
+        raise ExchangeProtocolError(
+            f"Malformed int field '{field_name}' on {endpoint}: {raw!r}.",
+            endpoint=endpoint,
+        ) from exc
+
+
+def _parse_float(raw: object, field_name: str, endpoint: str) -> float:
+    if raw is None or isinstance(raw, bool):
+        raise ExchangeProtocolError(
+            f"Missing or invalid float field '{field_name}' on {endpoint}: {raw!r}.",
+            endpoint=endpoint,
+        )
+    try:
+        val = float(str(raw).strip())
+    except ValueError as exc:
+        raise ExchangeProtocolError(
+            f"Malformed float field '{field_name}' on {endpoint}: {raw!r}.",
+            endpoint=endpoint,
+        ) from exc
+    if not math.isfinite(val):
+        raise NumericalInstabilityError(
+            f"Non-finite float field '{field_name}' on {endpoint}: {raw!r}."
+        )
+    return val
+
+
+def _interval_to_ms(interval: str, config: EngineConfig) -> int:
+    if interval == config.interval:
+        return config.interval_ms
+    if interval.isdigit() and int(interval) > 0:
+        return int(interval) * _MS_PER_MINUTE
+    if interval == "D":
+        return _MINUTES_PER_DAY * _MS_PER_MINUTE
+    raise ExchangeProtocolError(
+        f"Unsupported Bybit kline interval {interval!r}.",
+        endpoint="/v5/market/kline",
+    )
+
+
+def _as_dict(raw: object, context: str, endpoint: str) -> dict[str, object]:
+    if not isinstance(raw, dict):
+        raise ExchangeProtocolError(
+            f"Expected JSON object for {context} on {endpoint}.",
+            endpoint=endpoint,
+        )
+    return cast(dict[str, object], raw)
+
+
+def _as_list(raw: object, context: str, endpoint: str) -> list[object]:
+    if not isinstance(raw, list):
+        raise ExchangeProtocolError(
+            f"Expected JSON list for {context} on {endpoint}.",
+            endpoint=endpoint,
+        )
+    return cast(list[object], raw)
+
+
+class BybitV5Client:
+    """Bybit V5 market data adapter and strictly demo-gated execution adapter."""
+
+    def __init__(
+        self,
+        config: EngineConfig,
+        api_key: str | None = None,
+        api_secret: str | None = None,
+        public_transport: httpx.BaseTransport | None = None,
+        demo_transport: httpx.BaseTransport | None = None,
+        request_pause_seconds: float = 0.0,
+        trading_base_url: str | None = None,
+    ) -> None:
+        self._config = config
+        self._api_key = (api_key or "").strip()
+        self._api_secret = (api_secret or "").strip()
+
+        if not math.isfinite(request_pause_seconds) or request_pause_seconds < 0.0:
+            raise RiskGateViolationError(
+                f"request_pause_seconds must be finite and >= 0, got {request_pause_seconds!r}."
+            )
+        self._request_pause_seconds = float(request_pause_seconds)
+
+        expected_demo_url = config.bybit_demo_url.rstrip("/")
+        resolved_trading_url = (
+            expected_demo_url if trading_base_url is None else trading_base_url.rstrip("/")
+        )
+        if resolved_trading_url != expected_demo_url:
+            raise RiskGateViolationError(
+                f"Execution trading_base_url must be Bybit Demo '{expected_demo_url}', "
+                f"got '{resolved_trading_url}'."
+            )
+        self._trading_base_url = resolved_trading_url
+        self._public_base_url = config.bybit_mainnet_url.rstrip("/")
+
+        self._public_client = httpx.Client(
+            base_url=self._public_base_url,
+            timeout=config.http_timeout_seconds,
+            transport=public_transport,
+        )
+        self._demo_client = httpx.Client(
+            base_url=self._trading_base_url,
+            timeout=config.http_timeout_seconds,
+            transport=demo_transport,
+        )
+
+    @property
+    def has_credentials(self) -> bool:
+        """Whether non-empty Demo API credentials are configured."""
+        return bool(self._api_key and self._api_secret)
+
+    def __enter__(self) -> "BybitV5Client":
+        return self
+
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Close underlying HTTP client pools."""
+        self._public_client.close()
+        self._demo_client.close()
+
+    def _request_json(
+        self,
+        client: httpx.Client,
+        method: str,
+        endpoint: str,
+        *,
+        params: dict[str, str] | None = None,
+        body_str: str | None = None,
+        signed: bool = False,
+    ) -> dict[str, object]:
+        if self._request_pause_seconds > 0.0:
+            time.sleep(self._request_pause_seconds)
+
+        query_str = urlencode(sorted(params.items())) if params else ""
+        target_path = f"{endpoint}?{query_str}" if query_str else endpoint
+
+        headers: dict[str, str] = {}
+        if signed:
+            if not self.has_credentials:
+                raise ExchangeProtocolError(
+                    "Bybit Demo API credentials are required for signed requests.",
+                    endpoint=endpoint,
+                )
+            payload = (body_str or "") if method == "POST" else query_str
+            ts_ms = int(time.time() * _MS_PER_SECOND)
+            headers = sign_bybit_v5_request(
+                self._api_key,
+                self._api_secret,
+                ts_ms,
+                self._config.bybit_recv_window_ms,
+                payload,
+            )
+
+        content_bytes = body_str.encode("utf-8") if body_str is not None else None
+        try:
+            response = client.request(
+                method,
+                target_path,
+                headers=headers,
+                content=content_bytes,
+            )
+        except httpx.HTTPError as exc:
+            raise ExchangeProtocolError(
+                f"HTTP transport error on {method} {endpoint}: {exc}",
+                endpoint=endpoint,
+            ) from exc
+
+        if response.status_code != httpx.codes.OK:
+            raise ExchangeProtocolError(
+                f"Non-200 HTTP status {response.status_code} on {method} {endpoint}.",
+                status_code=response.status_code,
+                endpoint=endpoint,
+            )
+
+        try:
+            raw_json: object = response.json()
+        except ValueError as exc:
+            raise ExchangeProtocolError(
+                f"Malformed JSON response on {method} {endpoint}: {exc}",
+                status_code=response.status_code,
+                endpoint=endpoint,
+            ) from exc
+
+        data = _as_dict(raw_json, "response root", endpoint)
+        ret_code_raw = data.get("retCode")
+        if (
+            not isinstance(ret_code_raw, int)
+            or isinstance(ret_code_raw, bool)
+            or ret_code_raw != 0
+        ):
+            ret_code_val = (
+                ret_code_raw
+                if isinstance(ret_code_raw, int) and not isinstance(ret_code_raw, bool)
+                else None
+            )
+            ret_msg = str(data.get("retMsg", ""))
+            raise ExchangeProtocolError(
+                f"Bybit V5 error on {endpoint}: retCode={ret_code_raw}, retMsg={ret_msg}",
+                status_code=response.status_code,
+                ret_code=ret_code_val,
+                endpoint=endpoint,
+            )
+
+        return data
+
+    def get_server_time_ms(self) -> int:
+        """Fetch authoritative exchange server UTC timestamp in milliseconds."""
+        endpoint = "/v5/market/time"
+        data = self._request_json(self._public_client, "GET", endpoint)
+        result = data.get("result")
+        if isinstance(result, dict):
+            result_dict = cast(dict[str, object], result)
+            time_nano = result_dict.get("timeNano")
+            if time_nano is not None:
+                nano_val = _parse_int(time_nano, "result.timeNano", endpoint)
+                if nano_val > 0:
+                    return nano_val // _NS_PER_MS
+            time_sec = result_dict.get("timeSecond")
+            if time_sec is not None:
+                sec_val = _parse_int(time_sec, "result.timeSecond", endpoint)
+                if sec_val > 0:
+                    return sec_val * _MS_PER_SECOND
+
+        top_time = data.get("time")
+        if top_time is not None:
+            ms_val = _parse_int(top_time, "time", endpoint)
+            if ms_val > 0:
+                return ms_val
+
+        raise ExchangeProtocolError(
+            "Unable to extract server timestamp from /v5/market/time response.",
+            endpoint=endpoint,
+        )
+
+    def get_closed_klines(
+        self,
+        symbol: str,
+        interval: str,
+        start_ms: int,
+        end_ms: int,
+        now_ms: int | None = None,
+    ) -> list[CandleBar]:
+        """Return strictly closed klines in [start_ms, end_ms] sorted ascending."""
+        if start_ms > end_ms:
+            return []
+
+        endpoint = "/v5/market/kline"
+        bar_ms = _interval_to_ms(interval, self._config)
+        ref_now = now_ms if now_ms is not None else self.get_server_time_ms()
+
+        candles_by_open: dict[int, CandleBar] = {}
+        cursor_end = end_ms
+
+        while cursor_end >= start_ms:
+            data = self._request_json(
+                self._public_client,
+                "GET",
+                endpoint,
+                params={
+                    "category": self._config.category,
+                    "symbol": symbol,
+                    "interval": interval,
+                    "start": str(start_ms),
+                    "end": str(cursor_end),
+                    "limit": str(_BYBIT_KLINE_LIMIT),
+                },
+            )
+            result = _as_dict(data.get("result"), "result", endpoint)
+            raw_list = _as_list(result.get("list"), "result.list", endpoint)
+            if not raw_list:
+                break
+
+            earliest_in_page: int | None = None
+            for row_obj in raw_list:
+                if not isinstance(row_obj, (list, tuple)) or len(row_obj) < 7:
+                    raise ExchangeProtocolError(
+                        f"Malformed kline row on {endpoint}: {row_obj!r}.",
+                        endpoint=endpoint,
+                    )
+                row = cast(list[object] | tuple[object, ...], row_obj)
+                open_time_ms = _parse_int(row[0], "kline[0]", endpoint)
+                if earliest_in_page is None or open_time_ms < earliest_in_page:
+                    earliest_in_page = open_time_ms
+
+                close_time_ms = open_time_ms + bar_ms
+                if open_time_ms < start_ms or open_time_ms > end_ms or close_time_ms > ref_now:
+                    continue
+
+                open_p = _parse_float(row[1], "open", endpoint)
+                high_p = _parse_float(row[2], "high", endpoint)
+                low_p = _parse_float(row[3], "low", endpoint)
+                close_p = _parse_float(row[4], "close", endpoint)
+                volume = _parse_float(row[5], "volume", endpoint)
+                turnover = _parse_float(row[6], "turnover", endpoint)
+
+                if open_p <= 0.0 or high_p <= 0.0 or low_p <= 0.0 or close_p <= 0.0:
+                    raise NumericalInstabilityError(
+                        f"Non-positive OHLC price for {symbol} at {open_time_ms}."
+                    )
+                if not (high_p >= max(open_p, close_p) >= min(open_p, close_p) >= low_p):
+                    raise NumericalInstabilityError(
+                        f"OHLC ordering invariant violated for {symbol} at {open_time_ms}: "
+                        f"O={open_p}, H={high_p}, L={low_p}, C={close_p}."
+                    )
+                if volume < 0.0 or turnover < 0.0:
+                    raise NumericalInstabilityError(
+                        f"Negative volume/turnover for {symbol} at {open_time_ms}."
+                    )
+
+                candles_by_open[open_time_ms] = CandleBar(
+                    symbol=symbol,
+                    open_time_ms=open_time_ms,
+                    close_time_ms=close_time_ms,
+                    open=open_p,
+                    high=high_p,
+                    low=low_p,
+                    close=close_p,
+                    volume=volume,
+                    turnover=turnover,
+                )
+
+            if earliest_in_page is None or earliest_in_page <= start_ms:
+                break
+            next_cursor = earliest_in_page - 1
+            if next_cursor >= cursor_end:
+                break
+            cursor_end = next_cursor
+
+        return [candles_by_open[ts] for ts in sorted(candles_by_open)]
+
+    def get_funding_history(
+        self,
+        symbol: str,
+        start_ms: int,
+        end_ms: int,
+    ) -> list[FundingRateRecord]:
+        """Return settled historical funding rates in [start_ms, end_ms] sorted ascending."""
+        if start_ms > end_ms:
+            return []
+
+        endpoint = "/v5/market/funding/history"
+        records_by_ts: dict[int, FundingRateRecord] = {}
+        cursor_end = end_ms
+
+        while cursor_end >= start_ms:
+            data = self._request_json(
+                self._public_client,
+                "GET",
+                endpoint,
+                params={
+                    "category": self._config.category,
+                    "symbol": symbol,
+                    "startTime": str(start_ms),
+                    "endTime": str(cursor_end),
+                    "limit": str(_BYBIT_FUNDING_LIMIT),
+                },
+            )
+            result = _as_dict(data.get("result"), "result", endpoint)
+            raw_list = _as_list(result.get("list"), "result.list", endpoint)
+            if not raw_list:
+                break
+
+            earliest_in_page: int | None = None
+            for item_obj in raw_list:
+                item = _as_dict(item_obj, "funding item", endpoint)
+                funding_ts = _parse_int(
+                    item.get("fundingRateTimestamp"),
+                    "fundingRateTimestamp",
+                    endpoint,
+                )
+                if earliest_in_page is None or funding_ts < earliest_in_page:
+                    earliest_in_page = funding_ts
+
+                if funding_ts < start_ms or funding_ts > end_ms:
+                    continue
+
+                rate = _parse_float(item.get("fundingRate"), "fundingRate", endpoint)
+                records_by_ts[funding_ts] = FundingRateRecord(
+                    symbol=symbol,
+                    funding_time_ms=funding_ts,
+                    funding_rate=rate,
+                )
+
+            if earliest_in_page is None or earliest_in_page <= start_ms:
+                break
+            next_cursor = earliest_in_page - 1
+            if next_cursor >= cursor_end:
+                break
+            cursor_end = next_cursor
+
+        return [records_by_ts[ts] for ts in sorted(records_by_ts)]
+
+    def get_instrument_spec(self, symbol: str) -> InstrumentSpec:
+        """Fetch contract tickSize, qtyStep, minOrderQty, minNotionalValue, and funding interval."""
+        endpoint = "/v5/market/instruments-info"
+        data = self._request_json(
+            self._public_client,
+            "GET",
+            endpoint,
+            params={
+                "category": self._config.category,
+                "symbol": symbol,
+            },
+        )
+        result = _as_dict(data.get("result"), "result", endpoint)
+        raw_list = _as_list(result.get("list"), "result.list", endpoint)
+        if not raw_list:
+            raise ExchangeProtocolError(
+                f"Instrument spec not found for {symbol!r}.",
+                endpoint=endpoint,
+            )
+
+        selected: dict[str, object] | None = None
+        for entry_obj in raw_list:
+            entry = _as_dict(entry_obj, "instrument entry", endpoint)
+            if entry.get("symbol") == symbol:
+                selected = entry
+                break
+        if selected is None:
+            selected = _as_dict(raw_list[0], "instrument entry", endpoint)
+
+        price_filter = _as_dict(selected.get("priceFilter"), "priceFilter", endpoint)
+        lot_filter = _as_dict(selected.get("lotSizeFilter"), "lotSizeFilter", endpoint)
+
+        tick_size = _parse_decimal(price_filter.get("tickSize"), "tickSize", endpoint)
+        qty_step = _parse_decimal(lot_filter.get("qtyStep"), "qtyStep", endpoint)
+        min_order_qty = _parse_decimal(lot_filter.get("minOrderQty"), "minOrderQty", endpoint)
+        max_order_qty = _parse_decimal(lot_filter.get("maxOrderQty"), "maxOrderQty", endpoint)
+        min_notional_value = _parse_decimal(
+            lot_filter.get("minNotionalValue"),
+            "minNotionalValue",
+            endpoint,
+        )
+
+        funding_raw = selected.get("fundingInterval")
+        if funding_raw is None:
+            funding_interval_minutes = self._config.default_funding_interval_minutes
+        else:
+            funding_interval_minutes = _parse_int(funding_raw, "fundingInterval", endpoint)
+
+        if (
+            tick_size <= Decimal("0")
+            or qty_step <= Decimal("0")
+            or min_order_qty <= Decimal("0")
+            or max_order_qty < min_order_qty
+            or min_notional_value < Decimal("0")
+            or funding_interval_minutes <= 0
+        ):
+            raise ExchangeProtocolError(
+                f"Invalid contract quantization bounds for {symbol!r}.",
+                endpoint=endpoint,
+            )
+
+        return InstrumentSpec(
+            symbol=symbol,
+            tick_size=tick_size,
+            qty_step=qty_step,
+            min_order_qty=min_order_qty,
+            max_order_qty=max_order_qty,
+            min_notional_value=min_notional_value,
+            funding_interval_minutes=funding_interval_minutes,
+        )
+
+    def get_wallet_balance(self, coin: str = "USDT") -> AccountBalance:
+        """Reconcile Demo Unified Trading Account equity and available balance."""
+        endpoint = "/v5/account/wallet-balance"
+        data = self._request_json(
+            self._demo_client,
+            "GET",
+            endpoint,
+            params={"accountType": "UNIFIED", "coin": coin},
+            signed=True,
+        )
+        result = _as_dict(data.get("result"), "result", endpoint)
+        raw_list = _as_list(result.get("list"), "result.list", endpoint)
+        if not raw_list:
+            raise ExchangeProtocolError(
+                f"Empty wallet-balance list returned for coin {coin!r}.",
+                endpoint=endpoint,
+            )
+
+        account_obj = _as_dict(raw_list[0], "wallet account", endpoint)
+        coin_list = _as_list(account_obj.get("coin"), "account.coin", endpoint)
+
+        coin_obj: dict[str, object] | None = None
+        for entry_obj in coin_list:
+            entry = _as_dict(entry_obj, "coin entry", endpoint)
+            if entry.get("coin") == coin:
+                coin_obj = entry
+                break
+        if coin_obj is None:
+            raise ExchangeProtocolError(
+                f"Coin {coin!r} missing from Unified Trading Account response.",
+                endpoint=endpoint,
+            )
+
+        equity = _parse_decimal(coin_obj.get("equity"), "equity", endpoint)
+        wallet_balance = _parse_decimal(
+            coin_obj.get("walletBalance"),
+            "walletBalance",
+            endpoint,
+        )
+        avail_raw = (
+            coin_obj.get("availableToWithdraw")
+            or coin_obj.get("availableBalance")
+            or account_obj.get("totalAvailableBalance")
+        )
+        available_balance = _parse_decimal(avail_raw, "availableBalance", endpoint)
+
+        return AccountBalance(
+            coin=coin,
+            equity=equity,
+            wallet_balance=wallet_balance,
+            available_balance=available_balance,
+        )
+
+    def get_positions(self, symbols: tuple[str, ...]) -> dict[str, PositionSnapshot]:
+        """Reconcile open Demo linear perpetual positions keyed by symbol."""
+        endpoint = "/v5/position/list"
+        symbols_set = set(symbols)
+        positions: dict[str, PositionSnapshot] = {}
+        cursor = ""
+
+        while True:
+            params: dict[str, str] = {
+                "category": self._config.category,
+                "settleCoin": "USDT",
+                "limit": str(_BYBIT_POSITION_LIMIT),
+            }
+            if cursor:
+                params["cursor"] = cursor
+
+            data = self._request_json(
+                self._demo_client,
+                "GET",
+                endpoint,
+                params=params,
+                signed=True,
+            )
+            result = _as_dict(data.get("result"), "result", endpoint)
+            raw_list = _as_list(result.get("list"), "result.list", endpoint)
+
+            for item_obj in raw_list:
+                item = _as_dict(item_obj, "position item", endpoint)
+                sym = str(item.get("symbol", ""))
+                if sym not in symbols_set:
+                    continue
+
+                size = _parse_decimal(item.get("size"), "size", endpoint)
+                if size < Decimal("0"):
+                    raise ExchangeProtocolError(
+                        f"Negative position size for {sym!r}: {size}.",
+                        endpoint=endpoint,
+                    )
+                if size == Decimal("0"):
+                    continue
+
+                side = str(item.get("side", ""))
+                if side not in (OrderSide.BUY.value, OrderSide.SELL.value):
+                    raise ExchangeProtocolError(
+                        f"Invalid position side for non-zero {sym!r}: {side!r}.",
+                        endpoint=endpoint,
+                    )
+
+                entry_raw = item.get("avgPrice")
+                if entry_raw in (None, ""):
+                    entry_raw = item.get("entryPrice")
+                entry_price = _parse_decimal(entry_raw, "avgPrice", endpoint)
+                mark_price = _parse_decimal(item.get("markPrice"), "markPrice", endpoint)
+
+                sl_raw = item.get("stopLoss")
+                stop_loss: Decimal | None
+                if sl_raw in (None, "", "0", "0.0"):
+                    stop_loss = None
+                else:
+                    stop_loss = _parse_decimal(sl_raw, "stopLoss", endpoint)
+
+                pnl_raw = item.get("unrealisedPnl")
+                if pnl_raw in (None, ""):
+                    pnl_raw = item.get("unrealizedPnl", "0")
+                unrealized_pnl = _parse_decimal(pnl_raw, "unrealisedPnl", endpoint)
+
+                positions[sym] = PositionSnapshot(
+                    symbol=sym,
+                    side=side,
+                    size=size,
+                    entry_price=entry_price,
+                    mark_price=mark_price,
+                    stop_loss=stop_loss,
+                    unrealized_pnl=unrealized_pnl,
+                )
+
+            next_cursor = str(result.get("nextPageCursor") or "")
+            if not next_cursor or next_cursor == cursor:
+                break
+            cursor = next_cursor
+
+        return positions
+
+    def quantize_order_intent(
+        self,
+        intent: OrderIntent,
+        spec: InstrumentSpec,
+    ) -> OrderIntent | None:
+        """Round qty and catastrophe stopLoss to contract steps; return None below minimums."""
+        if intent.symbol != spec.symbol:
+            raise ExchangeProtocolError(
+                f"OrderIntent symbol {intent.symbol!r} mismatches InstrumentSpec {spec.symbol!r}."
+            )
+        if not intent.qty.is_finite() or intent.qty <= Decimal("0"):
+            raise NumericalInstabilityError(
+                f"OrderIntent qty must be finite and > 0, got {intent.qty!r}."
+            )
+        if not intent.reference_price.is_finite() or intent.reference_price <= Decimal("0"):
+            raise NumericalInstabilityError(
+                f"OrderIntent reference_price must be finite and > 0, "
+                f"got {intent.reference_price!r}."
+            )
+
+        capped_qty = min(intent.qty, spec.max_order_qty)
+        q_qty = quantize_decimal(capped_qty, spec.qty_step, ROUND_DOWN)
+        if q_qty < spec.min_order_qty:
+            return None
+        if q_qty * intent.reference_price < spec.min_notional_value:
+            return None
+
+        q_sl: Decimal | None = None
+        if intent.stop_loss_price is not None:
+            if not intent.stop_loss_price.is_finite() or intent.stop_loss_price <= Decimal("0"):
+                raise NumericalInstabilityError(
+                    f"OrderIntent stop_loss_price must be finite and > 0, "
+                    f"got {intent.stop_loss_price!r}."
+                )
+            sl_rounding = ROUND_DOWN if intent.side == OrderSide.BUY else ROUND_UP
+            q_sl = quantize_decimal(intent.stop_loss_price, spec.tick_size, sl_rounding)
+            if q_sl <= Decimal("0"):
+                raise NumericalInstabilityError(
+                    f"Quantized stop_loss_price must remain > 0, got {q_sl!r}."
+                )
+
+        return OrderIntent(
+            symbol=intent.symbol,
+            side=intent.side,
+            qty=q_qty,
+            reference_price=intent.reference_price,
+            stop_loss_price=q_sl,
+            reduce_only=intent.reduce_only,
+            reason=intent.reason,
+        )
+
+    def submit_order(
+        self,
+        intent: OrderIntent,
+        dry_run: bool = True,
+    ) -> OrderResult:
+        """Simulate order when dry_run=True or transmit strictly to Bybit Demo when unlocked."""
+        expected_demo_url = self._config.bybit_demo_url.rstrip("/")
+        if self._trading_base_url != expected_demo_url:
+            raise RiskGateViolationError(
+                f"Refusing order submission outside Bybit Demo endpoint '{expected_demo_url}'."
+            )
+        if not intent.qty.is_finite() or intent.qty <= Decimal("0"):
+            raise NumericalInstabilityError(
+                f"OrderIntent qty must be finite and > 0, got {intent.qty!r}."
+            )
+        if not intent.reference_price.is_finite() or intent.reference_price <= Decimal("0"):
+            raise NumericalInstabilityError(
+                f"OrderIntent reference_price must be finite and > 0, "
+                f"got {intent.reference_price!r}."
+            )
+        if intent.stop_loss_price is not None and (
+            not intent.stop_loss_price.is_finite() or intent.stop_loss_price <= Decimal("0")
+        ):
+            raise NumericalInstabilityError(
+                f"OrderIntent stop_loss_price must be finite and > 0, "
+                f"got {intent.stop_loss_price!r}."
+            )
+
+        if dry_run:
+            return OrderResult(
+                symbol=intent.symbol,
+                order_id=None,
+                side=intent.side,
+                qty=intent.qty,
+                stop_loss_price=intent.stop_loss_price,
+                dry_run=True,
+                status="DRY_RUN_SIMULATED",
+                raw_response={
+                    "dry_run": True,
+                    "symbol": intent.symbol,
+                    "side": intent.side.value,
+                    "qty": format(intent.qty, "f"),
+                    "reduceOnly": intent.reduce_only,
+                    "stopLoss": (
+                        format(intent.stop_loss_price, "f")
+                        if intent.stop_loss_price is not None
+                        else None
+                    ),
+                    "reason": intent.reason,
+                },
+            )
+
+        endpoint = "/v5/order/create"
+        if not self.has_credentials:
+            raise ExchangeProtocolError(
+                "Cannot submit Demo order without Bybit Demo API credentials.",
+                endpoint=endpoint,
+            )
+
+        payload_dict: dict[str, object] = {
+            "category": self._config.category,
+            "symbol": intent.symbol,
+            "side": intent.side.value,
+            "orderType": "Market",
+            "qty": format(intent.qty, "f"),
+            "reduceOnly": intent.reduce_only,
+        }
+        if intent.stop_loss_price is not None:
+            payload_dict["stopLoss"] = format(intent.stop_loss_price, "f")
+
+        body_str = json.dumps(payload_dict, separators=(",", ":"))
+        data = self._request_json(
+            self._demo_client,
+            "POST",
+            endpoint,
+            body_str=body_str,
+            signed=True,
+        )
+        result = _as_dict(data.get("result"), "result", endpoint)
+        order_id_raw = result.get("orderId")
+        order_id = str(order_id_raw) if order_id_raw not in (None, "") else None
+
+        return OrderResult(
+            symbol=intent.symbol,
+            order_id=order_id,
+            side=intent.side,
+            qty=intent.qty,
+            stop_loss_price=intent.stop_loss_price,
+            dry_run=False,
+            status="SUBMITTED",
+            raw_response=data,
+        )
