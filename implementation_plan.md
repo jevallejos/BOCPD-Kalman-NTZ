@@ -427,3 +427,60 @@ All dataclasses are `@dataclass(frozen=True, slots=True)` using pure stdlib type
 | **Agent 1** | `BybitV5Client` Hardening | `src/bocpd_kalman_ntz/infra/bybit_v5_client.py` |
 | **Agent 2** | Adversarial QA & Verification | `tests/test_phase12_quantize_and_retry.py` |
 | **Agent 3** | Forensic Technical Scribe | `DOCS/PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md`, `DOCS/INDEX.md` |
+
+---
+
+## 9. Phase 1.3 Contract Addendum (5-Year OOS Discrete Small-Capital & Monthly DCA Audit)
+
+### 9.1 Zero-Deviation & Reuse Scope
+- **Frozen Live Engine Invariant:** All modules under `src/bocpd_kalman_ntz/domain/`, `src/bocpd_kalman_ntz/math/`, `src/bocpd_kalman_ntz/engine/`, `src/bocpd_kalman_ntz/infra/` (including `bybit_v5_client.py` and `sqlite_store.py`), `src/bocpd_kalman_ntz/app/runner.py`, `app/backtest_walkforward.py`, `app/phase05_ablation.py`, `app/phase06_long_horizon_audit.py`, and all 67 existing tests across 8 suites remain strictly unmodified.
+- **Read-Only Caches & Reuse:** `data/market_cache.sqlite` and `data/market_cache_5y.sqlite` remain strictly read-only. `app/discrete_capital_audit.py` reuses `load_aligned_market_data`, `precompute_ablation_inputs`, `audit_data_coverage`, `apply_ntz_control`, `compute_hard_stop_price`, `quantize_decimal`, and `effective_min_notional_usdt` while strictly respecting the inward hexagonal boundary (`app -> engine/infra -> math -> domain`).
+
+### 9.2 Verified Live Bybit Linear Instrument Specifications (`2026-12-03`)
+Matches `instrument_specs` persisted in `data/market_cache_5y.sqlite`:
+- `BTCUSDT`: `qty_step=Decimal("0.001")`, `min_order_qty=Decimal("0.001")`, `tick_size=Decimal("0.10")`, `min_notional_value=Decimal("5")`, `max_order_qty=Decimal("1500.000")`, `funding_interval_minutes=480`.
+- `ETHUSDT`: `qty_step=Decimal("0.01")`, `min_order_qty=Decimal("0.01")`, `tick_size=Decimal("0.01")`, `min_notional_value=Decimal("5")`, `max_order_qty=Decimal("10000.00")`, `funding_interval_minutes=480`.
+- `SOLUSDT`: `qty_step=Decimal("0.1")`, `min_order_qty=Decimal("0.1")`, `tick_size=Decimal("0.010")`, `min_notional_value=Decimal("5")`, `max_order_qty=Decimal("96000.0")`, `funding_interval_minutes=480`.
+
+### 9.3 Exact 4H Bar Discrete Execution, NAV-Share TWR, and XIRR Accounting
+- **Warmup (`t < config.wf_warmup_bars`, `0..539`):** Evolves `sigma_w_sq` and `prev_target_weights` via `apply_ntz_control` with `prev_weights = 0.0`, identical to Phase 0.6.
+- **Continuous OOS Loop (`t = wf_warmup_bars .. num_bars - 1`, `10,409` bars `2022-03-03 08:00 UTC` open / `12:00 UTC` close to `2026-12-02 04:00 UTC` close):**
+  1. **Intrabar Catastrophe Hard Stop & Funding:** Prior active discrete position `qty[sym]` checks `curr_bar.low <= stop_p` (Long, exit `min(open, stop_p)`) or `curr_bar.high >= stop_p` (Short, exit `max(open, stop_p)`), where `stop_p` is `compute_hard_stop_price(prev_close, sigma_{t-1}, sign, config)` quantized with Phase 1.2 `quantize_decimal` (`tick_size`, `ROUND_DOWN` Long / `ROUND_UP` Short). Computes linear perpetual PnL `q * (exit_or_close - prev_close)`, stop exit fee `|q| * exit_p * c_eff`, and settled funding `-(q * prev_close) * funding_rate` (skipping funding at `close_time_ms` when stopped intrabar, identical to Phase 0.6).
+  2. **Monthly UTC Deposit & Anti-Alpha-Falso NAV Unitization:** Triggered at the first 4H bar close whose UTC `(year, month)` differs from the previous OOS bar's `close_time_ms` UTC `(year, month)` (`57` monthly injections from `2022-04-01 00:00 UTC` to `2026-12-01 00:00 UTC` on the 5Y cache). Deposit buys NAV shares at `nav_pre_deposit = equity_pre_deposit / shares_prev` (`shares += deposit / nav_pre_deposit`, `equity_after_deposit = equity_pre_deposit + deposit`), strictly preserving deposit-neutral TWR bar returns.
+  3. **Mark-to-Market Live Weights:** `live_w[sym] = (float(qty[sym]) * close_t[sym]) / equity_after_deposit` (identical to `app/runner.py`).
+  4. **NTZ Decision & Discrete Order Quantization:** Invokes `apply_ntz_control` with `prev_weights = live_w`. For each symbol where `action != RebalanceAction.HOLD_NTZ`, computes `target_signed_qty = (equity_dec * target_w_dec) / close_dec` (explicit `Decimal("0")` when `abs(final_w) <= flat_weight_eps`), builds rebalance leg(s) mirroring `runner.py` (`close` if target flat, `[close, open]` on sign flip, single `delta_qty` otherwise), and quantizes each leg via `quantize_decimal(min(raw_qty, spec.max_order_qty), spec.qty_step, ROUND_DOWN)` checking `q_qty >= spec.min_order_qty` and `q_qty * close_dec >= spec.min_notional_value`. If rejected (`None`), increments `skipped_below_min_count` and preserves prior discrete `qty` unchanged (zero fractional positions); if accepted, updates signed `qty`, deducts `float(q_qty) * close_t * c_eff` from equity, and increments `rebalance_orders_executed`.
+  5. **Bar TWR Return & Next-Bar Quantized Stop:** `twr_ret[t] = (nav_end / nav_prev) - 1.0` where `nav_end = equity_end / shares_after_deposit`. Computes next-bar quantized hard stop for each symbol with non-zero actual discrete `qty`.
+  6. **MWR / XIRR Annualization:** Safeguarded Newton-Bisection root finder over exact cashflows `[(open_time_ms[wf_warmup_bars], -initial_capital), (close_time_ms[dep_t], -monthly_dca), ..., (close_time_ms[-1], +final_equity)]` using `ACT/365F` (`365.0 * 86_400_000 ms/year`, matching `bars_per_year * interval_ms`).
+
+### 9.4 Mandatory 6-Scenario Matrix + Capital Sweep (`$500..$6,000`)
+Over the identical 5-year OOS window:
+1. `S0_CONTINUOUS`: Continuous control (`BTCUSDT/ETHUSDT/SOLUSDT`, `$2,000` + `$100/mo` NAV-unitized over exact Phase 0.6 `A1` continuous weights, zero lot restriction -> TWR matches Phase 0.6 `A1`).
+2. `S1_2000_DCA100_3PAIRS`: `$2,000` initial + `$100/mo`, `BTCUSDT/ETHUSDT/SOLUSDT`, discrete Bybit lots.
+3. `S2_2000_NODCA_3PAIRS`: `$2,000` initial + `$0/mo`, `BTCUSDT/ETHUSDT/SOLUSDT`, discrete Bybit lots.
+4. `S3_2000_DCA100_ETH_SOL`: `$2,000` initial + `$100/mo`, `ETHUSDT/SOLUSDT` only (`replace(config, symbols=("ETHUSDT", "SOLUSDT"))` over the exact same aligned timestamps), discrete Bybit lots.
+5. `B1_RISK_FREE_4_5`: `$2,000` initial + `$100/mo` compounded at `4.5%` annual (`r_bar = 1.045**(1/2190) - 1`).
+6. `B2_SPOT_DCA_EW`: `$2,000` initial + `$100/mo` passive equal-weight Spot DCA (`1/3 BTC, 1/3 ETH, 1/3 SOL`, `0.10%` buy fee, zero leverage/funding).
+- **Capital Sweep:** `$500, $1,000, $2,000, $4,000, $6,000` for `3PAIRS` (`+$100/mo DCA` and `$0/mo NODCA`), each evaluated against matched `B1(C, dca)` and `S0` to determine `min_viable_capital_dca100_usdt` and `min_viable_capital_nodca_usdt`.
+
+### 9.5 Formal Verdict Criteria (`Phase13VerdictCode`)
+- **Viability Predicate for candidate `X` vs `(S0, B1)`:**
+  - `X.twr_sharpe >= 0.75`
+  - `X.net_pnl_usdt > B1.net_pnl_usdt`
+  - `X.twr_max_drawdown <= 0.15`
+  - `X.twr_sharpe >= 0.70 * S0.twr_sharpe`
+- **Priority Order:**
+  1. `GO_3PAIRS`: `S1` satisfies all 4 viability criteria.
+  2. `GO_ETH_SOL_ONLY`: `S1` fails, `S3` satisfies all 4 viability criteria, AND `S3.twr_sharpe > S1.twr_sharpe` AND `S3.net_pnl_usdt > S1.net_pnl_usdt`.
+  3. `NO_GO_UNDERCAPITALIZED`: all other outcomes (reports minimum viable capital from `$500..$6,000` sweep).
+
+### 9.6 Phase 1.3 Disjoint File Ownership Table
+
+| Artifact / Module | Role |
+| :--- | :--- |
+| `implementation_plan.md` | Section 9 Phase 1.3 architectural & mathematical contract lock |
+| `src/bocpd_kalman_ntz/app/discrete_capital_audit.py` | Discrete capital & DCA simulation engine, NAV TWR, XIRR, baselines, capital sweep & verdict evaluator |
+| `scripts/run_phase13_discrete_2000.py` | Executable CLI running the 5Y cache audit and persisting compact JSON output |
+| `tests/test_phase13_discrete_capital_audit.py` | Adversarial & invariant test suite (TWR neutrality, XIRR accuracy, discrete min-lot blocking, `$10M` asymptotic parity, all verdict branches, stop-out tick quantization) |
+| `DOCS/artifacts/phase13_discrete_2000_results.json` | Compact aggregated JSON metrics artifact from the 5Y OOS run |
+| `DOCS/PHASE_1_3_DISCRETE_2000_AUDIT_REPORT.md` | Forensic Phase 1.3 closure report & full tables |
+| `DOCS/INDEX.md` | Documentation hub updated with Phase 1.3 modules, test count & snapshot |

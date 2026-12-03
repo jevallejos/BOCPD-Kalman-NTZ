@@ -1,0 +1,1285 @@
+{
+  "cache_db": "data\\market_cache_5y.sqlite",
+  "symbols_3p": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+  ],
+  "symbols_2p": [
+    "ETHUSDT",
+    "SOLUSDT"
+  ],
+  "interval": "240",
+  "wf_warmup_bars": 540,
+  "coverage": {
+    "aligned_start_utc": "2021-12-03 08:00 UTC",
+    "aligned_end_utc": "2026-12-02 04:00 UTC",
+    "oos_start_utc": "2022-03-03 08:00 UTC",
+    "oos_end_utc": "2026-12-02 04:00 UTC",
+    "total_aligned_bars": 10949,
+    "oos_bars": 10409,
+    "oos_years": 4.752968036529681,
+    "gap_count": 0,
+    "total_missing_bars": 0
+  },
+  "instrument_specs": {
+    "BTCUSDT": {
+      "tick_size": "0.10",
+      "qty_step": "0.001",
+      "min_order_qty": "0.001",
+      "max_order_qty": "1500.000",
+      "min_notional_value": "5",
+      "funding_interval_minutes": 480
+    },
+    "ETHUSDT": {
+      "tick_size": "0.01",
+      "qty_step": "0.01",
+      "min_order_qty": "0.01",
+      "max_order_qty": "10000.00",
+      "min_notional_value": "5",
+      "funding_interval_minutes": 480
+    },
+    "SOLUSDT": {
+      "tick_size": "0.010",
+      "qty_step": "0.1",
+      "min_order_qty": "0.1",
+      "max_order_qty": "96000.0",
+      "min_notional_value": "5",
+      "funding_interval_minutes": 480
+    }
+  },
+  "scenarios": [
+    {
+      "scenario_id": "S0_CONTINUOUS",
+      "description": "Continuous BOCPD-Kalman-NTZ control (no lot restrictions)",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "discrete": false,
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 100.0,
+      "oos_bars": 10409,
+      "oos_years": 4.752968036529681,
+      "num_dca_deposits": 57,
+      "twr_total_return": 0.4728245628400025,
+      "twr_cagr": 0.08487102074161768,
+      "twr_sharpe": 1.127406062243461,
+      "twr_sortino": 1.897015898578474,
+      "twr_max_drawdown": 0.07887388269223405,
+      "twr_ann_vol": 0.07472314859062071,
+      "twr_calmar": 1.0760345230218278,
+      "final_nav": 1.4728245628400025,
+      "mwr_xirr": 0.09192341073702372,
+      "total_contributed_usdt": 7700.0,
+      "final_equity_usdt": 10090.161976294894,
+      "net_pnl_usdt": 2390.161976294894,
+      "total_fees_usdt": 623.1364812799089,
+      "total_funding_usdt": -58.3399036675139,
+      "orders_executed": 4179,
+      "rebalance_orders_executed": 4032,
+      "hard_stop_count": 147,
+      "skipped_below_min_count": 0,
+      "skipped_below_min_rate": 0.0,
+      "ntz_hold_pct": 87.0880968392737,
+      "friction_blocked_count": 0,
+      "orders_executed_by_symbol": {
+        "BTCUSDT": 1943,
+        "ETHUSDT": 1267,
+        "SOLUSDT": 969
+      },
+      "skipped_below_min_by_symbol": {
+        "BTCUSDT": 0,
+        "ETHUSDT": 0,
+        "SOLUSDT": 0
+      },
+      "skipped_below_min_rate_by_symbol": {
+        "BTCUSDT": 0.0,
+        "ETHUSDT": 0.0,
+        "SOLUSDT": 0.0
+      }
+    },
+    {
+      "scenario_id": "S1_2000_DCA100_3PAIRS",
+      "description": "Discrete Bybit lots ($2,000 + $100/mo DCA, BTC/ETH/SOL)",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "discrete": true,
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 100.0,
+      "oos_bars": 10409,
+      "oos_years": 4.752968036529681,
+      "num_dca_deposits": 57,
+      "twr_total_return": 0.47165674502971466,
+      "twr_cagr": 0.08468998126453409,
+      "twr_sharpe": 1.1409866994147397,
+      "twr_sortino": 1.9265653598400483,
+      "twr_max_drawdown": 0.07501588913504365,
+      "twr_ann_vol": 0.07361543628278987,
+      "twr_calmar": 1.1289605741001767,
+      "final_nav": 1.4716567450297147,
+      "mwr_xirr": 0.09069607625701734,
+      "total_contributed_usdt": 7700.0,
+      "final_equity_usdt": 10054.148000649708,
+      "net_pnl_usdt": 2354.1480006497077,
+      "total_fees_usdt": 593.4546875199999,
+      "total_funding_usdt": -57.1582118302619,
+      "orders_executed": 4022,
+      "rebalance_orders_executed": 3883,
+      "hard_stop_count": 139,
+      "skipped_below_min_count": 970,
+      "skipped_below_min_rate": 0.19987636513496806,
+      "ntz_hold_pct": 86.3483523873571,
+      "friction_blocked_count": 0,
+      "orders_executed_by_symbol": {
+        "BTCUSDT": 1822,
+        "ETHUSDT": 1250,
+        "SOLUSDT": 950
+      },
+      "skipped_below_min_by_symbol": {
+        "BTCUSDT": 555,
+        "ETHUSDT": 241,
+        "SOLUSDT": 174
+      },
+      "skipped_below_min_rate_by_symbol": {
+        "BTCUSDT": 0.23881239242685026,
+        "ETHUSDT": 0.16666666666666666,
+        "SOLUSDT": 0.16066481994459833
+      }
+    },
+    {
+      "scenario_id": "S2_2000_NODCA_3PAIRS",
+      "description": "Discrete Bybit lots ($2,000 + $0/mo, BTC/ETH/SOL worst-case)",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "discrete": true,
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 0.0,
+      "oos_bars": 10409,
+      "oos_years": 4.752968036529681,
+      "num_dca_deposits": 0,
+      "twr_total_return": 0.4466120645296514,
+      "twr_cagr": 0.08077988325609597,
+      "twr_sharpe": 1.1118485016624964,
+      "twr_sortino": 1.8836521159620565,
+      "twr_max_drawdown": 0.07547642462468329,
+      "twr_ann_vol": 0.07220387754890249,
+      "twr_calmar": 1.0702664263415345,
+      "final_nav": 1.4466120645296514,
+      "mwr_xirr": 0.08077988325608616,
+      "total_contributed_usdt": 2000.0,
+      "final_equity_usdt": 2893.224129059177,
+      "net_pnl_usdt": 893.2241290591769,
+      "total_fees_usdt": 225.13971975999976,
+      "total_funding_usdt": -20.59335118084601,
+      "orders_executed": 3331,
+      "rebalance_orders_executed": 3202,
+      "hard_stop_count": 129,
+      "skipped_below_min_count": 1904,
+      "skipped_below_min_rate": 0.37289463376419896,
+      "ntz_hold_pct": 85.40685944855413,
+      "friction_blocked_count": 0,
+      "orders_executed_by_symbol": {
+        "BTCUSDT": 1387,
+        "ETHUSDT": 1094,
+        "SOLUSDT": 850
+      },
+      "skipped_below_min_by_symbol": {
+        "BTCUSDT": 1130,
+        "ETHUSDT": 467,
+        "SOLUSDT": 307
+      },
+      "skipped_below_min_rate_by_symbol": {
+        "BTCUSDT": 0.45786061588330634,
+        "ETHUSDT": 0.30703484549638393,
+        "SOLUSDT": 0.2748433303491495
+      }
+    },
+    {
+      "scenario_id": "S3_2000_DCA100_ETH_SOL",
+      "description": "Discrete Bybit lots ($2,000 + $100/mo DCA, ETH/SOL only)",
+      "symbols": [
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "discrete": true,
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 100.0,
+      "oos_bars": 10409,
+      "oos_years": 4.752968036529681,
+      "num_dca_deposits": 57,
+      "twr_total_return": 0.22482599388049818,
+      "twr_cagr": 0.04359117790707434,
+      "twr_sharpe": 0.7101801030196656,
+      "twr_sortino": 1.1151004014816905,
+      "twr_max_drawdown": 0.08698810312154981,
+      "twr_ann_vol": 0.06285750391625929,
+      "twr_calmar": 0.5011165474681488,
+      "final_nav": 1.2248259938804982,
+      "mwr_xirr": 0.051577294811357935,
+      "total_contributed_usdt": 7700.0,
+      "final_equity_usdt": 8966.606046707015,
+      "net_pnl_usdt": 1266.6060467070147,
+      "total_fees_usdt": 315.75458832000027,
+      "total_funding_usdt": -51.77726497299003,
+      "orders_executed": 2825,
+      "rebalance_orders_executed": 2731,
+      "hard_stop_count": 94,
+      "skipped_below_min_count": 498,
+      "skipped_below_min_rate": 0.1542273149581914,
+      "ntz_hold_pct": 86.31953117494476,
+      "friction_blocked_count": 0,
+      "orders_executed_by_symbol": {
+        "ETHUSDT": 1541,
+        "SOLUSDT": 1284
+      },
+      "skipped_below_min_by_symbol": {
+        "ETHUSDT": 306,
+        "SOLUSDT": 192
+      },
+      "skipped_below_min_rate_by_symbol": {
+        "ETHUSDT": 0.17047353760445683,
+        "SOLUSDT": 0.13389121338912133
+      }
+    },
+    {
+      "scenario_id": "B1_RISK_FREE_4_5",
+      "description": "Risk-free 4.5% annualized benchmark with monthly DCA",
+      "symbols": [],
+      "discrete": false,
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 100.0,
+      "oos_bars": 10409,
+      "oos_years": 4.752968036529681,
+      "num_dca_deposits": 57,
+      "twr_total_return": 0.2327048862829244,
+      "twr_cagr": 0.045000000000108065,
+      "twr_sharpe": 0.0,
+      "twr_sortino": 0.0,
+      "twr_max_drawdown": 0.0,
+      "twr_ann_vol": 0.0,
+      "twr_calmar": 0.0,
+      "final_nav": 1.2327048862829244,
+      "mwr_xirr": 0.04500000000036913,
+      "total_contributed_usdt": 7700.0,
+      "final_equity_usdt": 8794.855508443788,
+      "net_pnl_usdt": 1094.8555084437885,
+      "total_fees_usdt": 0.0,
+      "total_funding_usdt": 0.0,
+      "orders_executed": 0,
+      "rebalance_orders_executed": 0,
+      "hard_stop_count": 0,
+      "skipped_below_min_count": 0,
+      "skipped_below_min_rate": 0.0,
+      "ntz_hold_pct": 0.0,
+      "friction_blocked_count": 0,
+      "orders_executed_by_symbol": {},
+      "skipped_below_min_by_symbol": {},
+      "skipped_below_min_rate_by_symbol": {}
+    },
+    {
+      "scenario_id": "B2_SPOT_DCA_EW",
+      "description": "Passive Equal-Weight Spot DCA (1/3 BTC/ETH/SOL, 0.10% fee, no leverage)",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT"
+      ],
+      "discrete": false,
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 100.0,
+      "oos_bars": 10409,
+      "oos_years": 4.752968036529681,
+      "num_dca_deposits": 57,
+      "twr_total_return": -0.02645665126597352,
+      "twr_cagr": -0.005625419385040464,
+      "twr_sharpe": 0.3064942851394679,
+      "twr_sortino": 0.43146435512045955,
+      "twr_max_drawdown": 0.77235067916486,
+      "twr_ann_vol": 0.630214028059038,
+      "twr_calmar": -0.007283504160471782,
+      "final_nav": 0.9735433487340265,
+      "mwr_xirr": 0.03607133428960333,
+      "total_contributed_usdt": 7700.0,
+      "final_equity_usdt": 8566.61810413024,
+      "net_pnl_usdt": 866.6181041302407,
+      "total_fees_usdt": 7.692307692307004,
+      "total_funding_usdt": 0.0,
+      "orders_executed": 174,
+      "rebalance_orders_executed": 174,
+      "hard_stop_count": 0,
+      "skipped_below_min_count": 0,
+      "skipped_below_min_rate": 0.0,
+      "ntz_hold_pct": 0.0,
+      "friction_blocked_count": 0,
+      "orders_executed_by_symbol": {
+        "BTCUSDT": 58,
+        "ETHUSDT": 58,
+        "SOLUSDT": 58
+      },
+      "skipped_below_min_by_symbol": {
+        "BTCUSDT": 0,
+        "ETHUSDT": 0,
+        "SOLUSDT": 0
+      },
+      "skipped_below_min_rate_by_symbol": {
+        "BTCUSDT": 0.0,
+        "ETHUSDT": 0.0,
+        "SOLUSDT": 0.0
+      }
+    }
+  ],
+  "capital_sweep_dca100_3pairs": [
+    {
+      "initial_capital_usdt": 500.0,
+      "monthly_dca_usdt": 100.0,
+      "b1_net_pnl_usdt": 745.7981790193944,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_500_DCA100_3PAIRS",
+        "description": "Sweep discrete 3-pair ($500 + $100/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 500.0,
+        "monthly_dca_usdt": 100.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 57,
+        "twr_total_return": 0.47124813512878094,
+        "twr_cagr": 0.08462661024308438,
+        "twr_sharpe": 1.1533878634520904,
+        "twr_sortino": 1.9561203313421194,
+        "twr_max_drawdown": 0.07253070254639249,
+        "twr_ann_vol": 0.07271621331265297,
+        "twr_calmar": 1.1667694820542382,
+        "final_nav": 1.471248135128781,
+        "mwr_xirr": 0.09327083745657527,
+        "total_contributed_usdt": 6200.0,
+        "final_equity_usdt": 7838.108408888613,
+        "net_pnl_usdt": 1638.1084088886128,
+        "total_fees_usdt": 401.66434791999944,
+        "total_funding_usdt": -41.86274319140607,
+        "orders_executed": 3611,
+        "rebalance_orders_executed": 3477,
+        "hard_stop_count": 134,
+        "skipped_below_min_count": 1468,
+        "skipped_below_min_rate": 0.2968655207280081,
+        "ntz_hold_pct": 85.9480577705191,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1602,
+          "ETHUSDT": 1156,
+          "SOLUSDT": 853
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 786,
+          "ETHUSDT": 381,
+          "SOLUSDT": 301
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.3360410431808465,
+          "ETHUSDT": 0.25536193029490617,
+          "SOLUSDT": 0.27019748653500897
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 1000.0,
+      "monthly_dca_usdt": 100.0,
+      "b1_net_pnl_usdt": 862.1506221609025,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_1000_DCA100_3PAIRS",
+        "description": "Sweep discrete 3-pair ($1,000 + $100/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 1000.0,
+        "monthly_dca_usdt": 100.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 57,
+        "twr_total_return": 0.4787904196999111,
+        "twr_cagr": 0.08579410559191447,
+        "twr_sharpe": 1.1596448692336951,
+        "twr_sortino": 1.961947154837319,
+        "twr_max_drawdown": 0.07437816347353954,
+        "twr_ann_vol": 0.0732875381557707,
+        "twr_calmar": 1.153485130382874,
+        "final_nav": 1.478790419699911,
+        "mwr_xirr": 0.09214503960513347,
+        "total_contributed_usdt": 6700.0,
+        "final_equity_usdt": 8576.322504643595,
+        "net_pnl_usdt": 1876.3225046435946,
+        "total_fees_usdt": 466.2512810399998,
+        "total_funding_usdt": -46.88701431636587,
+        "orders_executed": 3759,
+        "rebalance_orders_executed": 3622,
+        "hard_stop_count": 137,
+        "skipped_below_min_count": 1256,
+        "skipped_below_min_rate": 0.25748257482574827,
+        "ntz_hold_pct": 86.21065103916483,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1671,
+          "ETHUSDT": 1186,
+          "SOLUSDT": 902
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 686,
+          "ETHUSDT": 330,
+          "SOLUSDT": 240
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.2974848222029488,
+          "ETHUSDT": 0.22433718558803534,
+          "SOLUSDT": 0.21798365122615804
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 100.0,
+      "b1_net_pnl_usdt": 1094.8555084437885,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "S1_2000_DCA100_3PAIRS",
+        "description": "Discrete Bybit lots ($2,000 + $100/mo DCA, BTC/ETH/SOL)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 2000.0,
+        "monthly_dca_usdt": 100.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 57,
+        "twr_total_return": 0.47165674502971466,
+        "twr_cagr": 0.08468998126453409,
+        "twr_sharpe": 1.1409866994147397,
+        "twr_sortino": 1.9265653598400483,
+        "twr_max_drawdown": 0.07501588913504365,
+        "twr_ann_vol": 0.07361543628278987,
+        "twr_calmar": 1.1289605741001767,
+        "final_nav": 1.4716567450297147,
+        "mwr_xirr": 0.09069607625701734,
+        "total_contributed_usdt": 7700.0,
+        "final_equity_usdt": 10054.148000649708,
+        "net_pnl_usdt": 2354.1480006497077,
+        "total_fees_usdt": 593.4546875199999,
+        "total_funding_usdt": -57.1582118302619,
+        "orders_executed": 4022,
+        "rebalance_orders_executed": 3883,
+        "hard_stop_count": 139,
+        "skipped_below_min_count": 970,
+        "skipped_below_min_rate": 0.19987636513496806,
+        "ntz_hold_pct": 86.3483523873571,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1822,
+          "ETHUSDT": 1250,
+          "SOLUSDT": 950
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 555,
+          "ETHUSDT": 241,
+          "SOLUSDT": 174
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.23881239242685026,
+          "ETHUSDT": 0.16666666666666666,
+          "SOLUSDT": 0.16066481994459833
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 4000.0,
+      "monthly_dca_usdt": 100.0,
+      "b1_net_pnl_usdt": 1560.2652810096006,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_4000_DCA100_3PAIRS",
+        "description": "Sweep discrete 3-pair ($4,000 + $100/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 4000.0,
+        "monthly_dca_usdt": 100.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 57,
+        "twr_total_return": 0.4742039453834528,
+        "twr_cagr": 0.0850847118242648,
+        "twr_sharpe": 1.1425321838104143,
+        "twr_sortino": 1.9266555957429838,
+        "twr_max_drawdown": 0.07696563618690666,
+        "twr_ann_vol": 0.07384950043499923,
+        "twr_calmar": 1.1054896189988144,
+        "final_nav": 1.4742039453834528,
+        "mwr_xirr": 0.08937486447352405,
+        "total_contributed_usdt": 9700.0,
+        "final_equity_usdt": 13019.73865049966,
+        "net_pnl_usdt": 3319.7386504996593,
+        "total_fees_usdt": 847.1608248800004,
+        "total_funding_usdt": -79.03532462047798,
+        "orders_executed": 4237,
+        "rebalance_orders_executed": 4097,
+        "hard_stop_count": 140,
+        "skipped_below_min_count": 679,
+        "skipped_below_min_rate": 0.14216917922948075,
+        "ntz_hold_pct": 86.62375508374163,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1926,
+          "ETHUSDT": 1310,
+          "SOLUSDT": 1001
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 395,
+          "ETHUSDT": 173,
+          "SOLUSDT": 111
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.17416225749559083,
+          "ETHUSDT": 0.12038970076548365,
+          "SOLUSDT": 0.10364145658263306
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 6000.0,
+      "monthly_dca_usdt": 100.0,
+      "b1_net_pnl_usdt": 2025.6750535754272,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_6000_DCA100_3PAIRS",
+        "description": "Sweep discrete 3-pair ($6,000 + $100/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 6000.0,
+        "monthly_dca_usdt": 100.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 57,
+        "twr_total_return": 0.4683071700607704,
+        "twr_cagr": 0.08417008760446154,
+        "twr_sharpe": 1.1282147990404905,
+        "twr_sortino": 1.9023042525963887,
+        "twr_max_drawdown": 0.07759635488572525,
+        "twr_ann_vol": 0.07405245470574708,
+        "twr_calmar": 1.0847170299225692,
+        "final_nav": 1.4683071700607704,
+        "mwr_xirr": 0.08777443368196529,
+        "total_contributed_usdt": 11700.0,
+        "final_equity_usdt": 15935.50730290544,
+        "net_pnl_usdt": 4235.50730290544,
+        "total_fees_usdt": 1099.53541456,
+        "total_funding_usdt": -98.93158253457635,
+        "orders_executed": 4363,
+        "rebalance_orders_executed": 4223,
+        "hard_stop_count": 140,
+        "skipped_below_min_count": 533,
+        "skipped_below_min_rate": 0.11206896551724138,
+        "ntz_hold_pct": 86.71021872097865,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1990,
+          "ETHUSDT": 1345,
+          "SOLUSDT": 1028
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 326,
+          "ETHUSDT": 131,
+          "SOLUSDT": 76
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.14405656208572692,
+          "ETHUSDT": 0.09160839160839161,
+          "SOLUSDT": 0.07149576669802446
+        }
+      }
+    }
+  ],
+  "capital_sweep_nodca_3pairs": [
+    {
+      "initial_capital_usdt": 500.0,
+      "monthly_dca_usdt": 0.0,
+      "b1_net_pnl_usdt": 116.35244314146712,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_500_NODCA_3PAIRS",
+        "description": "Sweep discrete 3-pair ($500 + $0/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 500.0,
+        "monthly_dca_usdt": 0.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 0,
+        "twr_total_return": 0.35512523082505143,
+        "twr_cagr": 0.06602598930834191,
+        "twr_sharpe": 1.0006074860925585,
+        "twr_sortino": 1.7172287323211908,
+        "twr_max_drawdown": 0.06707085001698787,
+        "twr_ann_vol": 0.06607029752350194,
+        "twr_calmar": 0.9844215376966102,
+        "final_nav": 1.3551252308250514,
+        "mwr_xirr": 0.06602598930834234,
+        "total_contributed_usdt": 500.0,
+        "final_equity_usdt": 677.5626154125205,
+        "net_pnl_usdt": 177.56261541252047,
+        "total_fees_usdt": 37.721496480000006,
+        "total_funding_usdt": -5.12318810747701,
+        "orders_executed": 1446,
+        "rebalance_orders_executed": 1352,
+        "hard_stop_count": 94,
+        "skipped_below_min_count": 4561,
+        "skipped_below_min_rate": 0.7713512599357348,
+        "ntz_hold_pct": 82.11483651967848,
+        "friction_blocked_count": 1,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 480,
+          "ETHUSDT": 525,
+          "SOLUSDT": 441
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 2411,
+          "ETHUSDT": 1257,
+          "SOLUSDT": 893
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.8435969209237228,
+          "ETHUSDT": 0.7166476624857469,
+          "SOLUSDT": 0.6863950807071484
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 1000.0,
+      "monthly_dca_usdt": 0.0,
+      "b1_net_pnl_usdt": 232.70488628293424,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_1000_NODCA_3PAIRS",
+        "description": "Sweep discrete 3-pair ($1,000 + $0/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 1000.0,
+        "monthly_dca_usdt": 0.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 0,
+        "twr_total_return": 0.44261756987699585,
+        "twr_cagr": 0.08015130971980544,
+        "twr_sharpe": 1.1378270603860055,
+        "twr_sortino": 1.9395300229044516,
+        "twr_max_drawdown": 0.07479866472886953,
+        "twr_ann_vol": 0.06990032366493945,
+        "twr_calmar": 1.071560702458235,
+        "final_nav": 1.4426175698769959,
+        "mwr_xirr": 0.0801513097197992,
+        "total_contributed_usdt": 1000.0,
+        "final_equity_usdt": 1442.6175698769562,
+        "net_pnl_usdt": 442.61756987695617,
+        "total_fees_usdt": 99.19944031999997,
+        "total_funding_usdt": -10.333689803036988,
+        "orders_executed": 2429,
+        "rebalance_orders_executed": 2309,
+        "hard_stop_count": 120,
+        "skipped_below_min_count": 3095,
+        "skipped_below_min_rate": 0.5727239082161362,
+        "ntz_hold_pct": 84.18035674256252,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 915,
+          "ETHUSDT": 846,
+          "SOLUSDT": 668
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 1707,
+          "ETHUSDT": 823,
+          "SOLUSDT": 565
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.6621411947245927,
+          "ETHUSDT": 0.5045984058859595,
+          "SOLUSDT": 0.47280334728033474
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 2000.0,
+      "monthly_dca_usdt": 0.0,
+      "b1_net_pnl_usdt": 465.4097725658685,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "S2_2000_NODCA_3PAIRS",
+        "description": "Discrete Bybit lots ($2,000 + $0/mo, BTC/ETH/SOL worst-case)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 2000.0,
+        "monthly_dca_usdt": 0.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 0,
+        "twr_total_return": 0.4466120645296514,
+        "twr_cagr": 0.08077988325609597,
+        "twr_sharpe": 1.1118485016624964,
+        "twr_sortino": 1.8836521159620565,
+        "twr_max_drawdown": 0.07547642462468329,
+        "twr_ann_vol": 0.07220387754890249,
+        "twr_calmar": 1.0702664263415345,
+        "final_nav": 1.4466120645296514,
+        "mwr_xirr": 0.08077988325608616,
+        "total_contributed_usdt": 2000.0,
+        "final_equity_usdt": 2893.224129059177,
+        "net_pnl_usdt": 893.2241290591769,
+        "total_fees_usdt": 225.13971975999976,
+        "total_funding_usdt": -20.59335118084601,
+        "orders_executed": 3331,
+        "rebalance_orders_executed": 3202,
+        "hard_stop_count": 129,
+        "skipped_below_min_count": 1904,
+        "skipped_below_min_rate": 0.37289463376419896,
+        "ntz_hold_pct": 85.40685944855413,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1387,
+          "ETHUSDT": 1094,
+          "SOLUSDT": 850
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 1130,
+          "ETHUSDT": 467,
+          "SOLUSDT": 307
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.45786061588330634,
+          "ETHUSDT": 0.30703484549638393,
+          "SOLUSDT": 0.2748433303491495
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 4000.0,
+      "monthly_dca_usdt": 0.0,
+      "b1_net_pnl_usdt": 930.819545131737,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_4000_NODCA_3PAIRS",
+        "description": "Sweep discrete 3-pair ($4,000 + $0/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 4000.0,
+        "monthly_dca_usdt": 0.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 0,
+        "twr_total_return": 0.4658815251059647,
+        "twr_cagr": 0.08379301387143223,
+        "twr_sharpe": 1.1322198154116134,
+        "twr_sortino": 1.910891139759599,
+        "twr_max_drawdown": 0.07725211905837814,
+        "twr_ann_vol": 0.07344363589982622,
+        "twr_calmar": 1.084669454932508,
+        "final_nav": 1.4658815251059647,
+        "mwr_xirr": 0.08379301387144698,
+        "total_contributed_usdt": 4000.0,
+        "final_equity_usdt": 5863.526100424195,
+        "net_pnl_usdt": 1863.5261004241947,
+        "total_fees_usdt": 479.47408751999933,
+        "total_funding_usdt": -40.90391205580186,
+        "orders_executed": 3948,
+        "rebalance_orders_executed": 3810,
+        "hard_stop_count": 138,
+        "skipped_below_min_count": 1058,
+        "skipped_below_min_rate": 0.21733771569433033,
+        "ntz_hold_pct": 86.26509110705479,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1738,
+          "ETHUSDT": 1257,
+          "SOLUSDT": 953
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 646,
+          "ETHUSDT": 250,
+          "SOLUSDT": 162
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.2770154373927959,
+          "ETHUSDT": 0.17099863201094392,
+          "SOLUSDT": 0.15083798882681565
+        }
+      }
+    },
+    {
+      "initial_capital_usdt": 6000.0,
+      "monthly_dca_usdt": 0.0,
+      "b1_net_pnl_usdt": 1396.2293176975345,
+      "passes_viability": true,
+      "checks": {
+        "sharpe_min_0_75": true,
+        "beats_risk_free_pnl": true,
+        "max_dd_le_15pct": true,
+        "sharpe_retains_70pct_s0": true
+      },
+      "metrics": {
+        "scenario_id": "SWEEP_6000_NODCA_3PAIRS",
+        "description": "Sweep discrete 3-pair ($6,000 + $0/mo)",
+        "symbols": [
+          "BTCUSDT",
+          "ETHUSDT",
+          "SOLUSDT"
+        ],
+        "discrete": true,
+        "initial_capital_usdt": 6000.0,
+        "monthly_dca_usdt": 0.0,
+        "oos_bars": 10409,
+        "oos_years": 4.752968036529681,
+        "num_dca_deposits": 0,
+        "twr_total_return": 0.4703681807209632,
+        "twr_cagr": 0.08449009153103137,
+        "twr_sharpe": 1.1350306175376832,
+        "twr_sortino": 1.9152550486175155,
+        "twr_max_drawdown": 0.07791365165225483,
+        "twr_ann_vol": 0.07385491021100941,
+        "twr_calmar": 1.084406772617058,
+        "final_nav": 1.4703681807209632,
+        "mwr_xirr": 0.08449009153102009,
+        "total_contributed_usdt": 6000.0,
+        "final_equity_usdt": 8822.209084325214,
+        "net_pnl_usdt": 2822.2090843252136,
+        "total_fees_usdt": 732.0963217600004,
+        "total_funding_usdt": -62.600093914695975,
+        "orders_executed": 4198,
+        "rebalance_orders_executed": 4058,
+        "hard_stop_count": 140,
+        "skipped_below_min_count": 752,
+        "skipped_below_min_rate": 0.15634095634095635,
+        "ntz_hold_pct": 86.50847023409229,
+        "friction_blocked_count": 0,
+        "orders_executed_by_symbol": {
+          "BTCUSDT": 1883,
+          "ETHUSDT": 1311,
+          "SOLUSDT": 1004
+        },
+        "skipped_below_min_by_symbol": {
+          "BTCUSDT": 464,
+          "ETHUSDT": 174,
+          "SOLUSDT": 114
+        },
+        "skipped_below_min_rate_by_symbol": {
+          "BTCUSDT": 0.2022667829119442,
+          "ETHUSDT": 0.12091730368311328,
+          "SOLUSDT": 0.10584958217270195
+        }
+      }
+    }
+  ],
+  "annual_breakdown": [
+    {
+      "year": 2022,
+      "bars": 1822,
+      "start_utc": "2022-03-03 08:00 UTC",
+      "end_utc": "2023-01-01 00:00 UTC",
+      "scenarios": {
+        "S0_CONTINUOUS": {
+          "twr_return": -0.049758668116022586,
+          "twr_sharpe": -1.3473910016301551,
+          "twr_max_drawdown": 0.07157385832432062,
+          "contributed_usdt": 3000.0,
+          "end_equity_usdt": 2864.6423700448313,
+          "pnl_usdt": -135.3576299551687
+        },
+        "S1_2000_DCA100_3PAIRS": {
+          "twr_return": -0.04461752838184552,
+          "twr_sharpe": -1.2497010999359537,
+          "twr_max_drawdown": 0.06784890519806286,
+          "contributed_usdt": 3000.0,
+          "end_equity_usdt": 2877.0594663993006,
+          "pnl_usdt": -122.94053360069938
+        },
+        "S2_2000_NODCA_3PAIRS": {
+          "twr_return": -0.042962821362383274,
+          "twr_sharpe": -1.2163931052900596,
+          "twr_max_drawdown": 0.06848654926509523,
+          "contributed_usdt": 2000.0,
+          "end_equity_usdt": 1914.0743572752328,
+          "pnl_usdt": -85.92564272476716
+        },
+        "S3_2000_DCA100_ETH_SOL": {
+          "twr_return": -0.038673112973108714,
+          "twr_sharpe": -0.9735359062359084,
+          "twr_max_drawdown": 0.07123701816724504,
+          "contributed_usdt": 3000.0,
+          "end_equity_usdt": 2886.590413790977,
+          "pnl_usdt": -113.40958620902302
+        },
+        "B1_RISK_FREE_4_5": {
+          "twr_return": 0.037299229585586735,
+          "twr_sharpe": 0.0,
+          "twr_max_drawdown": 0.0,
+          "contributed_usdt": 3000.0,
+          "end_equity_usdt": 3091.399947875475,
+          "pnl_usdt": 91.39994787547494
+        },
+        "B2_SPOT_DCA_EW": {
+          "twr_return": -0.7093276914722736,
+          "twr_sharpe": -1.4873046595549004,
+          "twr_max_drawdown": 0.77235067916486,
+          "contributed_usdt": 3000.0,
+          "end_equity_usdt": 1210.5462914672764,
+          "pnl_usdt": -1789.4537085327236
+        }
+      }
+    },
+    {
+      "year": 2023,
+      "bars": 2190,
+      "start_utc": "2023-01-01 00:00 UTC",
+      "end_utc": "2024-01-01 00:00 UTC",
+      "scenarios": {
+        "S0_CONTINUOUS": {
+          "twr_return": 0.21644120193768268,
+          "twr_sharpe": 2.019064352181541,
+          "twr_max_drawdown": 0.06159115679763649,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 4792.821476196204,
+          "pnl_usdt": 728.1791061513723
+        },
+        "S1_2000_DCA100_3PAIRS": {
+          "twr_return": 0.218401104748581,
+          "twr_sharpe": 2.0427236630277785,
+          "twr_max_drawdown": 0.06110585282334935,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 4814.270025860618,
+          "pnl_usdt": 737.2105594613176
+        },
+        "S2_2000_NODCA_3PAIRS": {
+          "twr_return": 0.21516796082716527,
+          "twr_sharpe": 2.0208334124203406,
+          "twr_max_drawdown": 0.061821823170375656,
+          "contributed_usdt": 0.0,
+          "end_equity_usdt": 2325.9218336017075,
+          "pnl_usdt": 411.84747632647463
+        },
+        "S3_2000_DCA100_ETH_SOL": {
+          "twr_return": 0.07915528293167551,
+          "twr_sharpe": 0.9994410335715375,
+          "twr_max_drawdown": 0.06009007859356641,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 4368.438209242179,
+          "pnl_usdt": 281.8477954512023
+        },
+        "B1_RISK_FREE_4_5": {
+          "twr_return": 0.04500000000011317,
+          "twr_sharpe": 0.0,
+          "twr_max_drawdown": 0.0,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 4455.183613891557,
+          "pnl_usdt": 163.78366601608195
+        },
+        "B2_SPOT_DCA_EW": {
+          "twr_return": 2.668232448974202,
+          "twr_sharpe": 2.7095109111399873,
+          "twr_max_drawdown": 0.2632559736437261,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 6863.598832732023,
+          "pnl_usdt": 4453.052541264747
+        }
+      }
+    },
+    {
+      "year": 2024,
+      "bars": 2196,
+      "start_utc": "2024-01-01 00:00 UTC",
+      "end_utc": "2025-01-01 00:00 UTC",
+      "scenarios": {
+        "S0_CONTINUOUS": {
+          "twr_return": 0.10887033257933676,
+          "twr_sharpe": 1.5908153968646677,
+          "twr_max_drawdown": 0.04358461632408517,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 6593.040456666539,
+          "pnl_usdt": 600.2189804703357
+        },
+        "S1_2000_DCA100_3PAIRS": {
+          "twr_return": 0.10657845552983636,
+          "twr_sharpe": 1.601989459009365,
+          "twr_max_drawdown": 0.04030447160331441,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 6602.823540604793,
+          "pnl_usdt": 588.5535147441751
+        },
+        "S2_2000_NODCA_3PAIRS": {
+          "twr_return": 0.09181858320949976,
+          "twr_sharpe": 1.4574972642874864,
+          "twr_max_drawdown": 0.03962133832580872,
+          "contributed_usdt": 0.0,
+          "end_equity_usdt": 2539.4846810190634,
+          "pnl_usdt": 213.5628474173559
+        },
+        "S3_2000_DCA100_ETH_SOL": {
+          "twr_return": 0.06019328380300215,
+          "twr_sharpe": 1.0908920792992172,
+          "twr_max_drawdown": 0.043520968597752785,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 5885.711871763758,
+          "pnl_usdt": 317.27366252157844
+        },
+        "B1_RISK_FREE_4_5": {
+          "twr_return": 0.04512602854503367,
+          "twr_sharpe": 0.0,
+          "twr_max_drawdown": 0.0,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 5880.911581014415,
+          "pnl_usdt": 225.727967122858
+        },
+        "B2_SPOT_DCA_EW": {
+          "twr_return": 0.8650588939578912,
+          "twr_sharpe": 1.2549097700955334,
+          "twr_max_drawdown": 0.3816743113322818,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 14320.072242045437,
+          "pnl_usdt": 6256.473409313414
+        }
+      }
+    },
+    {
+      "year": 2025,
+      "bars": 2190,
+      "start_utc": "2025-01-01 00:00 UTC",
+      "end_utc": "2026-01-01 00:00 UTC",
+      "scenarios": {
+        "S0_CONTINUOUS": {
+          "twr_return": 0.045823450220883855,
+          "twr_sharpe": 0.7977173911643376,
+          "twr_max_drawdown": 0.04887848324480326,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 8143.707427631003,
+          "pnl_usdt": 350.66697096446387
+        },
+        "S1_2000_DCA100_3PAIRS": {
+          "twr_return": 0.04227342412697288,
+          "twr_sharpe": 0.7618845960133491,
+          "twr_max_drawdown": 0.04883528202547327,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 8129.519871378609,
+          "pnl_usdt": 326.69633077381604
+        },
+        "S2_2000_NODCA_3PAIRS": {
+          "twr_return": 0.03544097307285421,
+          "twr_sharpe": 0.6797487781653747,
+          "twr_max_drawdown": 0.04270115941929031,
+          "contributed_usdt": 0.0,
+          "end_equity_usdt": 2629.486489217988,
+          "pnl_usdt": 90.00180819892466
+        },
+        "S3_2000_DCA100_ETH_SOL": {
+          "twr_return": 0.0717710946460377,
+          "twr_sharpe": 1.424988578862356,
+          "twr_max_drawdown": 0.03589592245569562,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 7558.214169922049,
+          "pnl_usdt": 472.5022981582915
+        },
+        "B1_RISK_FREE_4_5": {
+          "twr_return": 0.04500000000011428,
+          "twr_sharpe": 0.0,
+          "twr_max_drawdown": 0.0,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 7370.223270522056,
+          "pnl_usdt": 289.31168950764095
+        },
+        "B2_SPOT_DCA_EW": {
+          "twr_return": -0.20372508548015644,
+          "twr_sharpe": -0.0483153640323716,
+          "twr_max_drawdown": 0.535341236407686,
+          "contributed_usdt": 1200.0,
+          "end_equity_usdt": 12440.115140300524,
+          "pnl_usdt": -3079.9571017449125
+        }
+      }
+    },
+    {
+      "year": 2026,
+      "bars": 2011,
+      "start_utc": "2026-01-01 00:00 UTC",
+      "end_utc": "2026-12-02 04:00 UTC",
+      "scenarios": {
+        "S0_CONTINUOUS": {
+          "twr_return": 0.0987195197570705,
+          "twr_sharpe": 1.2033316121290436,
+          "twr_max_drawdown": 0.06362467556384988,
+          "contributed_usdt": 1100.0,
+          "end_equity_usdt": 10090.161976294894,
+          "pnl_usdt": 846.4545486638908
+        },
+        "S1_2000_DCA100_3PAIRS": {
+          "twr_return": 0.09616289552555779,
+          "twr_sharpe": 1.1848665379359193,
+          "twr_max_drawdown": 0.06279053765387221,
+          "contributed_usdt": 1100.0,
+          "end_equity_usdt": 10054.148000649708,
+          "pnl_usdt": 824.6281292710983
+        },
+        "S2_2000_NODCA_3PAIRS": {
+          "twr_return": 0.10030005513344098,
+          "twr_sharpe": 1.2466212992415526,
+          "twr_max_drawdown": 0.06183533969917254,
+          "contributed_usdt": 0.0,
+          "end_equity_usdt": 2893.224129059177,
+          "pnl_usdt": 263.73763984118887
+        },
+        "S3_2000_DCA100_ETH_SOL": {
+          "twr_return": 0.03904002068446455,
+          "twr_sharpe": 0.594691067993295,
+          "twr_max_drawdown": 0.05969916182552015,
+          "contributed_usdt": 1100.0,
+          "end_equity_usdt": 8966.606046707015,
+          "pnl_usdt": 308.39187678496546
+        },
+        "B1_RISK_FREE_4_5": {
+          "twr_return": 0.04124713006255343,
+          "twr_sharpe": 0.0,
+          "twr_max_drawdown": 0.0,
+          "contributed_usdt": 1100.0,
+          "end_equity_usdt": 8794.855508443788,
+          "pnl_usdt": 324.63223792173267
+        },
+        "B2_SPOT_DCA_EW": {
+          "twr_return": -0.3851924367574544,
+          "twr_sharpe": -0.8139079365616674,
+          "twr_max_drawdown": 0.49662705868911916,
+          "contributed_usdt": 1100.0,
+          "end_equity_usdt": 8566.61810413024,
+          "pnl_usdt": -4973.4970361702835
+        }
+      }
+    }
+  ],
+  "verdict": "GO_3PAIRS",
+  "verdict_criteria": {
+    "s1_passes": true,
+    "s1_checks": {
+      "sharpe_min_0_75": true,
+      "beats_risk_free_pnl": true,
+      "max_dd_le_15pct": true,
+      "sharpe_retains_70pct_s0": true
+    },
+    "s3_passes": false,
+    "s3_checks": {
+      "sharpe_min_0_75": false,
+      "beats_risk_free_pnl": true,
+      "max_dd_le_15pct": true,
+      "sharpe_retains_70pct_s0": false
+    },
+    "s3_beats_s1": false,
+    "s3_beats_s1_sharpe": false,
+    "s3_beats_s1_pnl": false,
+    "min_viable_capital_dca100_usdt": 500.0,
+    "min_viable_capital_nodca_usdt": 500.0,
+    "thresholds": {
+      "min_twr_sharpe": 0.75,
+      "max_twr_max_drawdown": 0.15,
+      "min_sharpe_retention_vs_s0": 0.7,
+      "s0_twr_sharpe": 1.127406062243461,
+      "s0_70pct_sharpe_gate": 0.7891842435704226,
+      "b1_net_pnl_usdt": 1094.8555084437885
+    }
+  }
+}
