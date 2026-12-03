@@ -1,6 +1,6 @@
 # BOCPD-Kalman-NTZ — Project Documentation Hub
 
-**Status:** Phase 1.1 Live `trading-stop` Synchronization **COMPLETED** (`52/52` tests passing across `7` suites, `5/5` gates exit `0`); Phase 0.6 Cold Verdict remains **`HOLD_INVESTIGATE`** across 5Y (`10,409` continuous OOS bars; `dry_run=True` default; Bybit Demo min equity `>= $25,000` USDT recommended)  
+**Status:** Phase 1.2 `quantize_decimal` Exact Step-Multiple & GET-Only Exponential Backoff **COMPLETED** (`67/67` tests passing across `8` suites, `5/5` gates exit `0`); Phase 0.6 Cold Verdict remains **`HOLD_INVESTIGATE`** across 5Y (`10,409` continuous OOS bars; `dry_run=True` default; Bybit Demo min equity `>= $25,000` USDT recommended)  
 **Target Environment:** Python `>= 3.12` | Bybit V5 Linear Perpetuals (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `240` / 4H)  
 **Primary Execution Guard:** Strict `dry_run=True` by default; live Demo order transmission requires explicit `--confirm-demo-orders` and is hardcoded to `https://api-demo.bybit.com`.
 
@@ -10,11 +10,12 @@
 
 | Document | Purpose |
 | :--- | :--- |
+| [PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md](./PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md) | Forensic Phase 1.2 report: `08:00 UTC` `retCode=10006` autopsy, mathematical proof of `tickSize="0.10"` / non-power-of-10 bug in `quantize_decimal`, exact step-multiple implementation, bounded GET-only exponential backoff (`10006` / `429` / `5xx` / `TransportError` with per-attempt HMAC re-signing and 0 POST retries), verified `archivo:línea` table, and `67/67` gates output. |
 | [PHASE_1_1_TRADING_STOP_SYNC_REPORT.md](./PHASE_1_1_TRADING_STOP_SYNC_REPORT.md) | Forensic Phase 1.1 report: diagnosis of live `08:00` / `12:00 UTC` `stopLoss` drift on open `ETHUSDT` short, `ExecutionPort.set_trading_stop` (`POST /v5/position/trading-stop`) contract, `25 bps` dead-band (`stop_sync_min_rel_diff = 0.0025`), missing-stop bypass, `retCode 34040` handling, `MarkPrice` geometry guard + emergency `reduceOnly` close, verified `archivo:línea` table, and `52/52` gates output. |
 | [PHASE_0_6_LONG_HORIZON_CLOSURE_REPORT.md](./PHASE_0_6_LONG_HORIZON_CLOSURE_REPORT.md) | Forensic Phase 0.6 closure report: 5-year (`10,409` continuous OOS bars) cold algorithmic verdict (`HOLD_INVESTIGATE`), 0-gap data coverage & 3Y cache integrity proof, full 7-cell x 2-scenario (`A1`, `A1_STATIC`, `A2`, `B1`, `B1_STATIC`, `B0`, `BH`) matrix, JKM + Ledoit-Wolf (2008) HAC + Newey-West HAC significance tests, 24-point fine plateau sweep `{0.06..0.21}`, calendar-year breakdown (`2022`-`2026`), and `verify_gates.ps1` capture. |
 | [PHASE_0_5_ABLATION_CLOSURE_REPORT.md](./PHASE_0_5_ABLATION_CLOSURE_REPORT.md) | Forensic Phase 0.5 closure report: cold H1–H4 verdict (`HOLD_INVESTIGATE`), full 2x2 factorial ablation (purged 7-fold & continuous OOS `6,029` bars), JKM & Newey-West HAC significance tests, NTZ `delta_max` saturation/sensitivity audit, intrabar stop-out & microstructure hardening proof, and `verify_gates.ps1` capture. |
 | [PHASE_0_CLOSURE_REPORT.md](./PHASE_0_CLOSURE_REPORT.md) | Forensic Phase 0 closure report: mathematical & dimensional audit, causality proof, 4D compliance, deterministic numerical vectors, 7-fold Bybit 4H walk-forward evidence, dry-run smoke log, and Phase 1 Go/No-Go checklist. |
-| [implementation_plan.md](../implementation_plan.md) | Frozen pre-flight architectural contract, hexagonal dependency rules, domain type/port specifications, disjoint module ownership, and Phase 0.5 / 0.6 / 1.1 contract addenda. |
+| [implementation_plan.md](../implementation_plan.md) | Frozen pre-flight architectural contract, hexagonal dependency rules, domain type/port specifications, disjoint module ownership, and Phase 0.5 / 0.6 / 1.1 / 1.2 contract addenda. |
 | [pyproject.toml](../pyproject.toml) | Package metadata, runtime dependencies (`numpy`, `scipy`, `httpx`, `python-dotenv`), `pytest`, `ruff`, and `mypy --strict` configuration. |
 | [verify_gates.ps1](../scripts/verify_gates.ps1) | Automated 5-gate verification suite (UTF-8/LF byte check, AST hygiene & hexagonal import check, `ruff check .`, `mypy --strict src`, `pytest -v`). |
 | [.env.example](../.env.example) | Template environment configuration for Bybit Demo credentials, SQLite state database, and JSONL forensic ledger paths. |
@@ -42,7 +43,7 @@ Dependencies point strictly inward: `app -> engine / infra -> math -> domain`.
 | **Engine** | [engine/portfolio_ntz.py](../src/bocpd_kalman_ntz/engine/portfolio_ntz.py) | 563 | Causal EWMA shrinkage covariance, joint risk-budget clamping, funding EWMA, reusable `apply_ntz_control` / `NtzControlResult` kernel with optional `fixed_delta` static-band control, `3x` friction gate, and catastrophe hard stops. |
 | **Engine** | [engine/baseline_shadow.py](../src/bocpd_kalman_ntz/engine/baseline_shadow.py) | 140 | Strictly causal Baseline Shadow (`Donchian 20/10 + Dual-EMA 12/48`) sharing identical risk and covariance gates. |
 | **Infra** | [infra/__init__.py](../src/bocpd_kalman_ntz/infra/__init__.py) | 17 | Public infrastructure adapter exports (including `effective_min_notional_usdt`). |
-| **Infra** | [infra/bybit_v5_client.py](../src/bocpd_kalman_ntz/infra/bybit_v5_client.py) | 1063 | Bybit V5 HMAC-SHA256 signer, closed-bar kline & funding pagination, `Decimal` step quantization, `effective_min_notional_usdt`, `slTriggerBy="MarkPrice"`, `set_trading_stop` (`/v5/position/trading-stop` + `MarkPrice` geometry guard + `retCode 34040`), and demo-only execution adapter. |
+| **Infra** | [infra/bybit_v5_client.py](../src/bocpd_kalman_ntz/infra/bybit_v5_client.py) | 1142 | Bybit V5 HMAC-SHA256 signer (per-attempt re-signing on GET retries), closed-bar kline & funding pagination, exact step-multiple `quantize_decimal`, `effective_min_notional_usdt`, bounded GET-only exponential backoff (`max_get_retries=3`, `retry_base_delay_sec=1.0`, `10006`/`429`/`5xx`/`TransportError`, 0 POST retries), `slTriggerBy="MarkPrice"`, `set_trading_stop`, and demo-only execution adapter. |
 | **Infra** | [infra/sqlite_store.py](../src/bocpd_kalman_ntz/infra/sqlite_store.py) | 497 | Atomic SQLite WAL snapshot persistence with SHA-256 tamper verification and `fsync`-flushed JSONL forensic ledger. |
 | **App** | [app/__init__.py](../src/bocpd_kalman_ntz/app/__init__.py) | 3 | Application composition root package marker. |
 | **App** | [app/backtest_walkforward.py](../src/bocpd_kalman_ntz/app/backtest_walkforward.py) | 1137 | Purged multi-fold walk-forward evaluator, SQLite market cache (`data/market_cache.sqlite`), and Phase 0 sensitivity/benchmark harness. |
@@ -63,8 +64,9 @@ Dependencies point strictly inward: `app -> engine / infra -> math -> domain`.
 | [test_phase05_ablation_and_stopout.py](../tests/test_phase05_ablation_and_stopout.py) | 1129 | 11 | JKM & Newey-West HAC manual parity, NTZ saturation bounds, 24-bar `apply_ntz_control` parity, `Baseline + NTZ` without friction gate, `INTRABAR_STOPOUT_DETECTED` live-flat reconciliation, `slTriggerBy="MarkPrice"`, `effective_min_notional_usdt` & `CAPITAL_QUANTIZATION_WARNING`, and `CYCLE_NOOP_CURRENT` `portfolio_ann_vol` preservation. |
 | [test_phase06_long_horizon_and_static_band.py](../tests/test_phase06_long_horizon_and_static_band.py) | 1162 | 7 | Ledoit-Wolf (2008) 4-moment Bartlett HAC exact parity, convergence to JKM & AR(1) SE inflation, `apply_ntz_control` `fixed_delta` parity/validation, `A1_STATIC`/`B1_STATIC` continuous OOS parity, data coverage gap detection, calendar-year breakdown, and all 5 Phase 0.6 cold verdict branches & priority. |
 | [test_phase11_trading_stop_sync.py](../tests/test_phase11_trading_stop_sync.py) | 1401 | 10 | Live `trading-stop` sync on `HOLD_NTZ` (`>= 25 bps`), dead-band suppression (`< 25 bps`), missing-stop bypass, `retCode 34040` / `10001` / HTTP `500`, `MarkPrice` geometry breach x4 + emergency `reduceOnly` close & snapshot zeroing, `REBALANCE` submitted vs `SKIPPED_BELOW_MIN` vs `BLOCKED_FRICTION_GATE`, `dry_run=True` zero-POST invariant, and `stop_sync_min_rel_diff` validation. |
+| [test_phase12_quantize_and_retry.py](../tests/test_phase12_quantize_and_retry.py) | 507 | 15 | Exact step-multiple `quantize_decimal` (`0.10`, `0.010`, `0.05`, `10`, `1E+3`, negatives, invalid bounds), `set_trading_stop` `BTCUSDT` `tickSize="0.10"` (`"56075.4"`), `GET` retries & exhaustion (`retCode=10006`, HTTP `429`/`503`, `ReadTimeout`), per-attempt HMAC re-signing across `recv_window`, strict 0-retry `POST` invariant (`submit_order` & `set_trading_stop`), and non-transient error / constructor validation. |
 
-*(Total across all 7 suites: **52** test items — **42** Fase 0/0.5/0.6 + **10** Fase 1.1.)*
+*(Total across all 8 suites: **67** test items — **42** Fase 0/0.5/0.6 + **10** Fase 1.1 + **15** Fase 1.2.)*
 
 ---
 
@@ -83,7 +85,7 @@ Executes:
 2. Gate 2: Python AST hygiene & strict hexagonal inward-import boundary audit.
 3. Gate 3: `ruff check .`
 4. Gate 4: `mypy --strict src`
-5. Gate 5: `pytest -v` (52/52 test items)
+5. Gate 5: `pytest -v` (67/67 test items)
 
 ### 4.2 Run Phase 0 Purged Walk-Forward Backtest
 
@@ -201,3 +203,14 @@ Phase 1.1 closes the live stop-loss synchronization gap observed at `08:00` / `1
 - **`MarkPrice` Geometry Guard & Emergency `reduceOnly` Close:** Evaluates `q_sl < mark_price` (`Buy`) / `q_sl > mark_price` (`Sell`) prior to `dry_run` and POSTs; on breach (`GEOMETRY_BREACH`), emits `0` trading-stop POSTs, logs `TRADING_STOP_GEOMETRY_BREACH`, issues an opposite-side `reduceOnly=True` close order (`stop_loss_price=None`), and resets persisted `current_weights[sym] = 0.0` once submitted live.
 
 See [PHASE_1_1_TRADING_STOP_SYNC_REPORT.md](./PHASE_1_1_TRADING_STOP_SYNC_REPORT.md) for the complete `08:00` / `12:00 UTC` diagnosis, specification, verified `archivo:línea` table, and `52/52` verification capture.
+
+---
+
+## 9. Phase 1.2 Exact `quantize_decimal` & GET-Only Exponential Backoff Snapshot (`67/67` Tests Passed)
+
+Phase 1.2 hardens `BybitV5Client` against Bybit V5 tick-size rejection and transient rate-limit/HTTP failures while keeping `math/`, `engine/`, `domain/`, and `app/runner.py` completely untouched:
+- **Exact Step-Multiple `quantize_decimal`:** Normalizes `step` (`norm_step = step.normalize()`, re-quantized to `Decimal("1")` when exponent `> 0`) and computes exact multiples of `norm_step` instead of calling `value.quantize(step)` — fixing `Decimal("62141.68")` with `0.10` (`ROUND_UP`) $\to$ `"62141.7"`, `Decimal("56075.3239")` with `0.10` (`ROUND_UP`) $\to$ `"56075.4"`, `0.05` steps, and `10` steps without scientific notation (`"120"`).
+- **Bounded GET-Only Exponential Backoff & Per-Attempt HMAC Re-Signing:** `BybitV5Client` (`max_get_retries=3`, `retry_base_delay_sec=1.0`, `sleep_fn=time.sleep`) retries `GET` requests only on `httpx.TransportError` (including `TimeoutException`/`ReadTimeout`), HTTP `429`, HTTP `5xx`, or `retCode == 10006` with `1s, 2s, 4s` backoff and fresh `X-BAPI-TIMESTAMP` / `X-BAPI-SIGN` per attempt.
+- **Zero-POST-Retry Safety Invariant:** `POST` endpoints (`/v5/order/create`, `/v5/position/trading-stop`) execute strictly `1` attempt with `0` sleeps under any error.
+
+See [PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md](./PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md) for the complete `08:00 UTC` autopsy, `tickSize="0.10"` proof table, verified `archivo:línea` table, and `67/67` verification capture.

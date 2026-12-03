@@ -383,3 +383,47 @@ All dataclasses are `@dataclass(frozen=True, slots=True)` using pure stdlib type
 | **Agent 2** | Bybit V5 Trading-Stop & Runner Sync | `src/bocpd_kalman_ntz/infra/bybit_v5_client.py`, `src/bocpd_kalman_ntz/app/runner.py` |
 | **Agent 3** | Adversarial QA & Verification Engineer | `tests/test_phase11_trading_stop_sync.py` |
 | **Agent 4** | Forensic Technical Scribe | `DOCS/PHASE_1_1_TRADING_STOP_SYNC_REPORT.md`, `DOCS/INDEX.md` |
+
+---
+
+## 8. Phase 1.2 Contract Addendum (Exact Step-Multiple `quantize_decimal` & GET-Only Exponential Backoff)
+
+### 8.1 Zero Mathematical Deviation & Minimum Scope Invariant
+- All frozen mathematical parameters in `EngineConfig` and all modules under `math/`, `engine/`, `domain/`, and `app/runner.py` remain strictly unaltered; all `52` existing tests across `7` suites continue passing intact.
+- Phase 1.2 scope is strictly bounded to `implementation_plan.md`, `src/bocpd_kalman_ntz/infra/bybit_v5_client.py`, `tests/test_phase12_quantize_and_retry.py`, `DOCS/PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md`, and `DOCS/INDEX.md` (UTF-8 without BOM, LF-only, inward hexagonal boundary preserved).
+
+### 8.2 Exact Step-Multiple `quantize_decimal(value, step, rounding)` Contract (`infra/bybit_v5_client.py`)
+- **Root Cause Eliminated:** Python `Decimal.quantize(step)` operates solely on the exponent of `step` and ignores non-`10^k` mantissas and trailing zeros (`Decimal("0.10")` has exponent `-2`, causing `Decimal("62141.68").quantize(Decimal("0.10"), rounding=ROUND_UP)` to emit `"62141.68"` instead of `"62141.7"`, and `Decimal("100.01")` with `step=Decimal("0.05")` to remain `"100.01"` instead of `"100.05"`).
+- **Exact Semantics:**
+  - Validate `value.is_finite()` and `step.is_finite() and step > 0` (`NumericalInstabilityError` otherwise).
+  - Normalize step: `norm_step = step.normalize()`; if `norm_step.as_tuple().exponent` is an integer `> 0`, re-quantize via `norm_step = norm_step.quantize(Decimal("1"))` to prevent scientific notation (`1E+1`).
+  - Compute exact multiples of `norm_step`:
+    - When `value >= 0` and `rounding in (ROUND_DOWN, ROUND_UP)`: compute `units = value // norm_step` and `rem = value - units * norm_step`; if `rounding == ROUND_UP and rem > 0`: increment `units += 1`; return `units * norm_step`.
+    - For negative values or other rounding modes: compute `units = (value / norm_step).to_integral_value(rounding=rounding)` and return `units * norm_step`.
+  - If the result exponent is an integer `> 0`, normalize with `.quantize(Decimal("1"))` so outputs such as `Decimal("120")` never format in scientific notation (`1.2E+2`).
+  - Canonical verification vectors: `(Decimal("62141.68"), Decimal("0.10"), ROUND_UP) == Decimal("62141.7")`, `(Decimal("56075.3239"), Decimal("0.10"), ROUND_UP) == Decimal("56075.4")`, `(Decimal("100.01"), Decimal("0.05"), ROUND_UP) == Decimal("100.05")`, `(Decimal("123.4"), Decimal("10"), ROUND_DOWN) == Decimal("120")`.
+
+### 8.3 Bounded GET-Only Exponential Backoff & Per-Attempt HMAC Re-Signing (`infra/bybit_v5_client.py`)
+- **Backward-Compatible Constructor Extensions on `BybitV5Client`:**
+  - `max_get_retries: int = 3` (validated non-`bool` integer `>= 0`; `RiskGateViolationError` otherwise).
+  - `retry_base_delay_sec: float = 1.0` (validated non-`bool`, finite, `>= 0.0`; `RiskGateViolationError` otherwise).
+  - `sleep_fn: Callable[[float], None] = time.sleep` (used for both `request_pause_seconds` and exponential retry backoff).
+- **Strict GET-Only Retry & Zero-POST-Retry Invariant in `_request_json`:**
+  - If `method.upper() != "GET"` (including `POST /v5/order/create` and `POST /v5/position/trading-stop`): strictly `1` attempt and `0` sleeps (never retried under any transient error to eliminate double-execution risk).
+  - If `method.upper() == "GET"`: up to `1 + max_get_retries` attempts (`4` attempts total by default).
+  - **Retryable GET Conditions ONLY:**
+    1. `httpx.TransportError` (including `httpx.TimeoutException` / `httpx.ReadTimeout`).
+    2. HTTP status `429` or `500 <= status_code < 600`.
+    3. JSON `retCode == 10006` (Bybit rate limit / `"Too many visits"`).
+  - **Exponential Backoff:** Before retry after failed attempt `attempt` (`0, 1, 2`), call `sleep_fn(retry_base_delay_sec * (2 ** attempt))` (`1.0s`, `2.0s`, `4.0s` default).
+  - **Per-Attempt HMAC Re-Signing:** When `signed=True`, regenerate `timestamp_ms` from `time.time()` and rebuild `sign_bybit_v5_request(...)` inside the attempt loop on every GET retry so `bybit_recv_window_ms = 5000` never expires across sleeps.
+  - **Non-Retryable & Exhaustion Handling:** Non-transient HTTP statuses (`400`/`401`/`403`/`404`), malformed JSON, or non-`10006` Bybit `retCode` errors (`10001`/`10003`/`10004`) fail immediately after `1` attempt with `ExchangeProtocolError`; exhausting `1 + max_get_retries` GET attempts raises `ExchangeProtocolError` reporting exact error details and attempt count.
+
+### 8.4 Phase 1.2 Disjoint File Ownership Table
+
+| Agent | Role | Exclusive File Ownership |
+| :--- | :--- | :--- |
+| **Agent 0** | Lead Architect & Contract Lock | `implementation_plan.md` |
+| **Agent 1** | `BybitV5Client` Hardening | `src/bocpd_kalman_ntz/infra/bybit_v5_client.py` |
+| **Agent 2** | Adversarial QA & Verification | `tests/test_phase12_quantize_and_retry.py` |
+| **Agent 3** | Forensic Technical Scribe | `DOCS/PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md`, `DOCS/INDEX.md` |

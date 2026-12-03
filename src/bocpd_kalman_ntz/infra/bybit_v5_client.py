@@ -5,6 +5,7 @@ import hmac
 import json
 import math
 import time
+from collections.abc import Callable
 from decimal import ROUND_DOWN, ROUND_UP, Decimal, InvalidOperation
 from typing import cast
 from urllib.parse import urlencode
@@ -38,6 +39,10 @@ _MINUTES_PER_DAY = 1440
 _MS_PER_MINUTE = 60_000
 _OK_RET_CODES: frozenset[int] = frozenset({0})
 _BYBIT_RETCODE_NOT_MODIFIED = 34040
+_BYBIT_RETCODE_RATE_LIMIT = 10006
+_HTTP_TOO_MANY_REQUESTS = 429
+_HTTP_SERVER_ERROR_MIN = 500
+_HTTP_SERVER_ERROR_MAX = 600
 _TRADING_STOP_ALLOWED_RET_CODES: frozenset[int] = frozenset({0, _BYBIT_RETCODE_NOT_MODIFIED})
 
 
@@ -70,7 +75,7 @@ def sign_bybit_v5_request(
 
 
 def quantize_decimal(value: Decimal, step: Decimal, rounding: str) -> Decimal:
-    """Quantize a finite Decimal value to an exchange step size using explicit rounding."""
+    """Quantize a finite Decimal value to exact multiples of step using explicit rounding."""
     if not value.is_finite():
         raise NumericalInstabilityError(f"Decimal value must be finite, got {value!r}.")
     if not step.is_finite() or step <= Decimal("0"):
@@ -78,7 +83,24 @@ def quantize_decimal(value: Decimal, step: Decimal, rounding: str) -> Decimal:
             f"Quantization step must be finite and > 0, got {step!r}."
         )
     try:
-        quantized = value.quantize(step, rounding=rounding)
+        norm_step = step.normalize()
+        step_exp = norm_step.as_tuple().exponent
+        if isinstance(step_exp, int) and step_exp > 0:
+            norm_step = norm_step.quantize(Decimal("1"))
+
+        if value >= Decimal("0") and rounding in (ROUND_DOWN, ROUND_UP):
+            units = value // norm_step
+            rem = value - units * norm_step
+            if rounding == ROUND_UP and rem > Decimal("0"):
+                units += Decimal("1")
+            quantized = units * norm_step
+        else:
+            units = (value / norm_step).to_integral_value(rounding=rounding)
+            quantized = units * norm_step
+
+        res_exp = quantized.as_tuple().exponent
+        if isinstance(res_exp, int) and res_exp > 0:
+            quantized = quantized.quantize(Decimal("1"))
     except InvalidOperation as exc:
         raise NumericalInstabilityError(
             f"Failed to quantize {value!r} by step {step!r} with rounding {rounding!r}."
@@ -252,6 +274,9 @@ class BybitV5Client:
         demo_transport: httpx.BaseTransport | None = None,
         request_pause_seconds: float = 0.0,
         trading_base_url: str | None = None,
+        max_get_retries: int = 3,
+        retry_base_delay_sec: float = 1.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._config = config
         self._api_key = (api_key or "").strip()
@@ -262,6 +287,22 @@ class BybitV5Client:
                 f"request_pause_seconds must be finite and >= 0, got {request_pause_seconds!r}."
             )
         self._request_pause_seconds = float(request_pause_seconds)
+
+        if isinstance(max_get_retries, bool) or max_get_retries < 0:
+            raise RiskGateViolationError(
+                f"max_get_retries must be an integer >= 0, got {max_get_retries!r}."
+            )
+        if (
+            isinstance(retry_base_delay_sec, bool)
+            or not math.isfinite(retry_base_delay_sec)
+            or retry_base_delay_sec < 0.0
+        ):
+            raise RiskGateViolationError(
+                f"retry_base_delay_sec must be finite and >= 0, got {retry_base_delay_sec!r}."
+            )
+        self._max_get_retries = max_get_retries
+        self._retry_base_delay_sec = float(retry_base_delay_sec)
+        self._sleep_fn = sleep_fn
 
         expected_demo_url = config.bybit_demo_url.rstrip("/")
         resolved_trading_url = (
@@ -321,79 +362,117 @@ class BybitV5Client:
         allowed_ret_codes: frozenset[int] = _OK_RET_CODES,
     ) -> dict[str, object]:
         if self._request_pause_seconds > 0.0:
-            time.sleep(self._request_pause_seconds)
+            self._sleep_fn(self._request_pause_seconds)
+
+        method_upper = method.upper()
+        is_get = method_upper == "GET"
+        max_attempts = 1 + self._max_get_retries if is_get else 1
 
         query_str = urlencode(sorted(params.items())) if params else ""
         target_path = f"{endpoint}?{query_str}" if query_str else endpoint
+        content_bytes = body_str.encode("utf-8") if body_str is not None else None
 
-        headers: dict[str, str] = {}
-        if signed:
-            if not self.has_credentials:
+        if signed and not self.has_credentials:
+            raise ExchangeProtocolError(
+                "Bybit Demo API credentials are required for signed requests.",
+                endpoint=endpoint,
+            )
+
+        for attempt in range(max_attempts):
+            headers: dict[str, str] = {}
+            if signed:
+                payload = (body_str or "") if method_upper == "POST" else query_str
+                ts_ms = int(time.time() * _MS_PER_SECOND)
+                headers = sign_bybit_v5_request(
+                    self._api_key,
+                    self._api_secret,
+                    ts_ms,
+                    self._config.bybit_recv_window_ms,
+                    payload,
+                )
+
+            has_retry_remaining = is_get and attempt < max_attempts - 1
+            attempts_done = attempt + 1
+
+            try:
+                response = client.request(
+                    method_upper,
+                    target_path,
+                    headers=headers,
+                    content=content_bytes,
+                )
+            except httpx.TransportError as exc:
+                if has_retry_remaining:
+                    self._sleep_fn(self._retry_base_delay_sec * (2**attempt))
+                    continue
                 raise ExchangeProtocolError(
-                    "Bybit Demo API credentials are required for signed requests.",
+                    f"HTTP transport error on {method_upper} {endpoint} "
+                    f"after {attempts_done} attempt(s): {exc}",
+                    endpoint=endpoint,
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise ExchangeProtocolError(
+                    f"HTTP error on {method_upper} {endpoint} "
+                    f"after {attempts_done} attempt(s): {exc}",
+                    endpoint=endpoint,
+                ) from exc
+
+            status_code = response.status_code
+            if status_code != httpx.codes.OK:
+                is_retryable_status = (
+                    status_code == _HTTP_TOO_MANY_REQUESTS
+                    or _HTTP_SERVER_ERROR_MIN <= status_code < _HTTP_SERVER_ERROR_MAX
+                )
+                if has_retry_remaining and is_retryable_status:
+                    self._sleep_fn(self._retry_base_delay_sec * (2**attempt))
+                    continue
+                raise ExchangeProtocolError(
+                    f"Non-200 HTTP status {status_code} on {method_upper} {endpoint} "
+                    f"after {attempts_done} attempt(s).",
+                    status_code=status_code,
                     endpoint=endpoint,
                 )
-            payload = (body_str or "") if method == "POST" else query_str
-            ts_ms = int(time.time() * _MS_PER_SECOND)
-            headers = sign_bybit_v5_request(
-                self._api_key,
-                self._api_secret,
-                ts_ms,
-                self._config.bybit_recv_window_ms,
-                payload,
-            )
 
-        content_bytes = body_str.encode("utf-8") if body_str is not None else None
-        try:
-            response = client.request(
-                method,
-                target_path,
-                headers=headers,
-                content=content_bytes,
-            )
-        except httpx.HTTPError as exc:
-            raise ExchangeProtocolError(
-                f"HTTP transport error on {method} {endpoint}: {exc}",
-                endpoint=endpoint,
-            ) from exc
+            try:
+                raw_json: object = response.json()
+            except ValueError as exc:
+                raise ExchangeProtocolError(
+                    f"Malformed JSON response on {method_upper} {endpoint} "
+                    f"after {attempts_done} attempt(s): {exc}",
+                    status_code=status_code,
+                    endpoint=endpoint,
+                ) from exc
 
-        if response.status_code != httpx.codes.OK:
-            raise ExchangeProtocolError(
-                f"Non-200 HTTP status {response.status_code} on {method} {endpoint}.",
-                status_code=response.status_code,
-                endpoint=endpoint,
-            )
+            data = _as_dict(raw_json, "response root", endpoint)
+            ret_code_raw = data.get("retCode")
+            if (
+                not isinstance(ret_code_raw, int)
+                or isinstance(ret_code_raw, bool)
+                or ret_code_raw not in allowed_ret_codes
+            ):
+                ret_code_val = (
+                    ret_code_raw
+                    if isinstance(ret_code_raw, int) and not isinstance(ret_code_raw, bool)
+                    else None
+                )
+                if has_retry_remaining and ret_code_val == _BYBIT_RETCODE_RATE_LIMIT:
+                    self._sleep_fn(self._retry_base_delay_sec * (2**attempt))
+                    continue
+                ret_msg = str(data.get("retMsg", ""))
+                raise ExchangeProtocolError(
+                    f"Bybit V5 error on {endpoint} after {attempts_done} attempt(s): "
+                    f"retCode={ret_code_raw}, retMsg={ret_msg}",
+                    status_code=status_code,
+                    ret_code=ret_code_val,
+                    endpoint=endpoint,
+                )
 
-        try:
-            raw_json: object = response.json()
-        except ValueError as exc:
-            raise ExchangeProtocolError(
-                f"Malformed JSON response on {method} {endpoint}: {exc}",
-                status_code=response.status_code,
-                endpoint=endpoint,
-            ) from exc
+            return data
 
-        data = _as_dict(raw_json, "response root", endpoint)
-        ret_code_raw = data.get("retCode")
-        if (
-            not isinstance(ret_code_raw, int)
-            or isinstance(ret_code_raw, bool)
-            or ret_code_raw not in allowed_ret_codes
-        ):
-            ret_code_val = (
-                ret_code_raw
-                if isinstance(ret_code_raw, int) and not isinstance(ret_code_raw, bool)
-                else None
-            )
-            ret_msg = str(data.get("retMsg", ""))
-            raise ExchangeProtocolError(
-                f"Bybit V5 error on {endpoint}: retCode={ret_code_raw}, retMsg={ret_msg}",
-                status_code=response.status_code,
-                ret_code=ret_code_val,
-                endpoint=endpoint,
-            )
-
-        return data
+        raise ExchangeProtocolError(
+            f"Exhausted {max_attempts} attempt(s) on {method_upper} {endpoint}.",
+            endpoint=endpoint,
+        )
 
     def get_server_time_ms(self) -> int:
         """Fetch authoritative exchange server UTC timestamp in milliseconds."""
