@@ -484,3 +484,65 @@ Over the identical 5-year OOS window:
 | `DOCS/artifacts/phase13_discrete_2000_results.json` | Compact aggregated JSON metrics artifact from the 5Y OOS run |
 | `DOCS/PHASE_1_3_DISCRETE_2000_AUDIT_REPORT.md` | Forensic Phase 1.3 closure report & full tables |
 | `DOCS/INDEX.md` | Documentation hub updated with Phase 1.3 modules, test count & snapshot |
+
+---
+
+## 10. Phase 1.4 Contract Addendum (Small-Capital `$250`/`$500`/`$1,000` & Low-Lot Altcoin Universes 5Y OOS Audit)
+
+### 10.1 Zero-Deviation, Reuse & Isolated Cache Scope
+- **Protected Live Engine & Base Caches:** `src/bocpd_kalman_ntz/domain/`, `src/bocpd_kalman_ntz/math/`, `src/bocpd_kalman_ntz/engine/`, `src/bocpd_kalman_ntz/infra/`, `src/bocpd_kalman_ntz/app/runner.py`, `data/market_cache.sqlite`, `data/market_cache_5y.sqlite` (SHA-256 `6E9114912DC5F45F7B7A176F17DBCEB97914DEA4DD2A12067A0C875FA3F2A40F`), and all 73 existing tests across 9 suites remain strictly unmodified.
+- **Backward-Compatible Extension in `app/discrete_capital_audit.py`:** Adds `mean_gross_leverage: float = 0.0` at the end of `ScenarioAuditMetrics`, `_finalize_scenario_output`, and `_metrics_to_dict`, plus optional `slippage_multiplier: float = 1.0` on `simulate_continuous_control` and `simulate_discrete_engine` (execution-only slippage multiplier; frozen `EngineConfig` signals and `apply_ntz_control` remain identical ex-ante). All Phase 1.3 callers and outputs at default `slippage_multiplier=1.0` remain bitwise invariant.
+- **Isolated 5-Year Altcoin Cache:** Downloads real Bybit Linear 4H closed klines, settled funding history, and live `instruments-info` (`GET` only, zero credentials) into `data/market_cache_5y_alts.sqlite` (covered by `data/*.sqlite` in `.gitignore`; never committed).
+
+### 10.2 Pre-Registered Candidate Pool, Microstructure Equations & Coverage Eligibility
+- **Pre-Registered Candidate Pool:**
+  `CANDIDATE_POOL = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "LINKUSDT", "LTCUSDT", "ADAUSDT", "DOGEUSDT", "AVAXUSDT")`.
+- **Verified Live Bybit Linear Instrument Specs (`2026-12-03`, `funding_interval_minutes=480`, `min_notional_value=5`):**
+  - `BTCUSDT` (`qty_step=0.001`, `tick_size=0.10`), `ETHUSDT` (`qty_step=0.01`, `tick_size=0.01`), `SOLUSDT` (`qty_step=0.1`, `tick_size=0.010`), `XRPUSDT` (`qty_step=0.1`, `tick_size=0.0001`), `LINKUSDT` (`qty_step=0.1`, `tick_size=0.001`), `LTCUSDT` (`qty_step=0.1`, `tick_size=0.01`), `ADAUSDT` (`qty_step=1`, `tick_size=0.0001`), `DOGEUSDT` (`qty_step=1`, `tick_size=0.00001`), `AVAXUSDT` (`qty_step=0.1`, `tick_size=0.001`).
+- **Microstructure Diagnostics per Candidate $i$ at Last Close $P_i$ and Capital $E \in \{250, 500, 1000\}$ (plus `$2,000` ref):**
+  - Effective minimum notional: $N_{\min,i}(P_i) = \max(\text{effective\_min\_notional\_usdt}(\text{spec}_i, P_i),\; \text{min\_order\_qty}_i \cdot P_i)$.
+  - Minimum weight quantum: $\alpha_i(E) = N_{\min,i}(P_i) / E$.
+  - NTZ quantization blocking ratio: $\rho_i(E) = \alpha_i(E) / \delta_{\max}$ with frozen $\delta_{\max} = 0.15$.
+  - 5Y annualized volatility: $\sigma_{\text{ann},i} = \text{std}_{\text{ddof}=1}(\ln(C_t / C_{t-1})) \sqrt{2190}$.
+  - Universe mean off-diagonal pairwise correlation: $\bar{\rho}_{\text{pair}}(U)$ computed over OOS 4H log returns (`bar >= wf_warmup_bars`).
+- **Strict Coverage Eligibility & Deterministic Fallback:**
+  - Every symbol in a resolved universe MUST have `missing_bars_count == 0` over the common aligned 5Y grid (`>= 10,000` OOS bars after `wf_warmup_bars = 540`).
+  - If any pre-registered symbol fails coverage, discard explicitly with recorded reason and replace sequentially from `FALLBACK_PRIORITY = ("ADAUSDT", "DOGEUSDT", "AVAXUSDT")` without data-mining or improvisation.
+
+### 10.3 Frozen Pre-Registered 5 Universes (`M = 5`, Anti-Data-Mining)
+1. `U0_MAJORS`: `("BTCUSDT", "ETHUSDT", "SOLUSDT")` (control)
+2. `U1_FLOOR5_3P`: `("SOLUSDT", "XRPUSDT", "LINKUSDT")`
+3. `U2_BTC_PROXY_3P`: `("LTCUSDT", "SOLUSDT", "XRPUSDT")`
+4. `U3_FLOOR5_4P`: `("SOLUSDT", "XRPUSDT", "LINKUSDT", "ADAUSDT")` (fallback priority: `DOGEUSDT`, then `AVAXUSDT`)
+5. `U4_ETH_ANCHOR_3P`: `("ETHUSDT", "SOLUSDT", "XRPUSDT")`
+
+### 10.4 Experimental Matrix, Friction Profiles & Ledoit-Wolf HAC with Holm-Bonferroni (`M = 5`)
+- **Initial Capitals:** `$250`, `$500`, `$1,000` (plus `$2,000` Phase 1.3 reference).
+- **Monthly DCA Regimes:** `NODCA ($0/mo)`, `DCA50 ($50/mo)`, `DCA100 ($100/mo)`.
+- **Execution Friction Profiles (`slippage_multiplier` applied purely at execution; signals & NTZ unchanged):**
+  - `base`: `taker_fee_rate (5.5 bps) + 1.0 * slippage_rate (2.5 bps) = 8.0 bps/side`.
+  - `alt_stress`: `taker_fee_rate (5.5 bps) + 2.5 * slippage_rate (6.25 bps) = 11.75 bps/side`.
+- **Matched Baselines:** `B1_RISK_FREE_4_5` (`4.5%` annualized) and `B2_SPOT_DCA_EW` (equal-weight unleveraged spot DCA on that exact universe's symbols, `0.10%` buy fee).
+- **Multiple-Hypothesis Inference (`M = 5`):** Within each `(capital, dca, friction)` slice, compute paired Ledoit-Wolf (2008) Bartlett HAC Sharpe tests (`ledoit_wolf_sharpe_hac_test`) for `U_k vs B2_SPOT_DCA_EW` and `U_k vs U0_MAJORS`, and adjust raw p-values via **Holm-Bonferroni** step-down procedure (`p_adj[j] = min(1.0, max_{r <= j} (M - r) * p_sorted[r])`, `M = 5`).
+
+### 10.5 Deterministic Cell Verdict Rules (`Phase14CellVerdict`)
+Evaluated per `(universe, capital, dca)` cell against matched `B1` and continuous control `S0(universe, friction)`:
+- **5 Criteria per Friction Profile (`base`, `alt_stress`):**
+  1. `sharpe_ge_0_85`: `twr_sharpe >= 0.85`
+  2. `beats_b1_pnl`: `net_pnl_usdt > B1.net_pnl_usdt`
+  3. `max_dd_le_0_15`: `twr_max_drawdown <= 0.15`
+  4. `skip_rate_le_0_35`: `skipped_below_min_rate <= 0.35`
+  5. `retention_ge_0_75`: `(twr_sharpe / S0.twr_sharpe) >= 0.75` (0.0 if `S0.twr_sharpe <= eps`)
+- **Priority Order:**
+  1. `GO_SMALL_CAP`: passes all 5 criteria in **both** `base` and `alt_stress`.
+  2. `CONDITIONAL_MICROSTRUCTURE_ONLY`: passes the 4 core economic/risk criteria in `base` (`sharpe_ge_0_85`, `beats_b1_pnl`, `max_dd_le_0_15`, `retention_ge_0_75`), but fails `alt_stress` or has `base.skipped_below_min_rate > 0.35`.
+  3. `NO_GO`: fails core criteria in `base` or does not beat `B1`.
+
+### 10.6 Phase 1.4 Disjoint File Ownership Table
+
+| Agent | Role | Exclusive File Ownership |
+| :--- | :--- | :--- |
+| **Agent 0** | Integrator & Contract Lock | `implementation_plan.md`, `src/bocpd_kalman_ntz/app/discrete_capital_audit.py` |
+| **Agent 1** | Multi-Universe Data & Audit Engine | `src/bocpd_kalman_ntz/app/small_cap_universe_audit.py`, `scripts/run_phase14_small_cap_alts.py`, `DOCS/artifacts/phase14_small_cap_alts_results.json` |
+| **Agent 2** | Adversarial Offline QA Engineer | `tests/test_phase14_small_cap_universe_audit.py` |
+| **Agent 3** | Forensic Technical Scribe | `DOCS/PHASE_1_4_SMALL_CAP_ALT_UNIVERSES_REPORT.md`, `DOCS/INDEX.md` |

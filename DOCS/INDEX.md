@@ -1,6 +1,6 @@
 # BOCPD-Kalman-NTZ — Project Documentation Hub
 
-**Status:** Phase 1.3 5-Year OOS Discrete Small-Capital (`$2,000` + `$100/mo` DCA) & Bybit Lot Audit **COMPLETED** (`GO_3PAIRS` microstructural feasibility; `73/73` tests passing across `9` suites, `5/5` gates exit `0`); Phase 0.6 Cold Algorithmic Verdict remains **`HOLD_INVESTIGATE`** across 5Y (`10,409` continuous OOS bars; `dry_run=True` default)  
+**Status:** Phase 1.4 5-Year OOS Small-Capital (`$250`/`$500`/`$1,000`) & Floor-`$5` Altcoin Universes Audit **COMPLETED** (`48/48` alt-universe cells `NO_GO`, `U0_MAJORS` `GO_SMALL_CAP` with `DCA100` at `$250`–`$1,000` & `DCA50` at `$1,000`, `CONDITIONAL_MICROSTRUCTURE_ONLY` without DCA; `79/79` tests passing across `10` suites, `5/5` gates exit `0`); Phase 0.6 Cold Algorithmic Verdict remains **`HOLD_INVESTIGATE`** across 5Y (`dry_run=True` default)  
 **Target Environment:** Python `>= 3.12` | Bybit V5 Linear Perpetuals (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `240` / 4H)  
 **Primary Execution Guard:** Strict `dry_run=True` by default; live Demo order transmission requires explicit `--confirm-demo-orders` and is hardcoded to `https://api-demo.bybit.com`.
 
@@ -10,6 +10,8 @@
 
 | Document | Purpose |
 | :--- | :--- |
+| [PHASE_1_4_SMALL_CAP_ALT_UNIVERSES_REPORT.md](./PHASE_1_4_SMALL_CAP_ALT_UNIVERSES_REPORT.md) | Forensic Phase 1.4 report: 5-year (`10,410` OOS bars, `0` gaps) audit across `$250`/`$500`/`$1,000` (`+$2,000` ref), `NODCA`/`DCA50`/`DCA100`, `base`/`alt_stress` (`2.5x` slippage) on `U0..U4`, `9/9` live Bybit Linear specs (`N_min`, `alpha_i`, `rho_i`), Ledoit-Wolf HAC with Holm-Bonferroni (`M=5`), annual `$500` breakdown, `NO_GO` falsification of floor-`$5` alt universes vs `U0_MAJORS` `GO_SMALL_CAP` (`DCA100`), and `79/79` gates capture. |
+| [artifacts/phase14_small_cap_alts_results.json](./artifacts/phase14_small_cap_alts_results.json) | Compact aggregated JSON metrics artifact produced by [run_phase14_small_cap_alts.py](../scripts/run_phase14_small_cap_alts.py) across `data/market_cache_5y_alts.sqlite`. |
 | [PHASE_1_3_DISCRETE_2000_AUDIT_REPORT.md](./PHASE_1_3_DISCRETE_2000_AUDIT_REPORT.md) | Forensic Phase 1.3 report: 5-year (`10,409` OOS bars) discrete small-capital (`$2,000` + `$100/mo`) audit with verified Bybit linear lot specs (`0.001 BTC` / `0.01 ETH` / `0.1 SOL` / `$5` min notional), NAV-share TWR + XIRR separation, 6-scenario matrix (`S0`–`S3`, `B1`, `B2`), `$500`–`$6,000` sweep, annual breakdown, `GO_3PAIRS` verdict, and `73/73` gates capture. |
 | [artifacts/phase13_discrete_2000_results.json](./artifacts/phase13_discrete_2000_results.json) | Compact aggregated JSON metrics artifact produced by [run_phase13_discrete_2000.py](../scripts/run_phase13_discrete_2000.py) across the 5-year cache. |
 | [PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md](./PHASE_1_2_QUANTIZE_AND_RETRY_REPORT.md) | Forensic Phase 1.2 report: `08:00 UTC` `retCode=10006` autopsy, mathematical proof of `tickSize="0.10"` / non-power-of-10 bug in `quantize_decimal`, exact step-multiple implementation, bounded GET-only exponential backoff (`10006` / `429` / `5xx` / `TransportError` with per-attempt HMAC re-signing and 0 POST retries), verified `archivo:línea` table, and `67/67` gates output. |
@@ -17,7 +19,7 @@
 | [PHASE_0_6_LONG_HORIZON_CLOSURE_REPORT.md](./PHASE_0_6_LONG_HORIZON_CLOSURE_REPORT.md) | Forensic Phase 0.6 closure report: 5-year (`10,409` continuous OOS bars) cold algorithmic verdict (`HOLD_INVESTIGATE`), 0-gap data coverage & 3Y cache integrity proof, full 7-cell x 2-scenario (`A1`, `A1_STATIC`, `A2`, `B1`, `B1_STATIC`, `B0`, `BH`) matrix, JKM + Ledoit-Wolf (2008) HAC + Newey-West HAC significance tests, 24-point fine plateau sweep `{0.06..0.21}`, calendar-year breakdown (`2022`-`2026`), and `verify_gates.ps1` capture. |
 | [PHASE_0_5_ABLATION_CLOSURE_REPORT.md](./PHASE_0_5_ABLATION_CLOSURE_REPORT.md) | Forensic Phase 0.5 closure report: cold H1–H4 verdict (`HOLD_INVESTIGATE`), full 2x2 factorial ablation (purged 7-fold & continuous OOS `6,029` bars), JKM & Newey-West HAC significance tests, NTZ `delta_max` saturation/sensitivity audit, intrabar stop-out & microstructure hardening proof, and `verify_gates.ps1` capture. |
 | [PHASE_0_CLOSURE_REPORT.md](./PHASE_0_CLOSURE_REPORT.md) | Forensic Phase 0 closure report: mathematical & dimensional audit, causality proof, 4D compliance, deterministic numerical vectors, 7-fold Bybit 4H walk-forward evidence, dry-run smoke log, and Phase 1 Go/No-Go checklist. |
-| [implementation_plan.md](../implementation_plan.md) | Frozen pre-flight architectural contract, hexagonal dependency rules, domain type/port specifications, disjoint module ownership, and Phase 0.5 / 0.6 / 1.1 / 1.2 / 1.3 contract addenda. |
+| [implementation_plan.md](../implementation_plan.md) | Frozen pre-flight architectural contract, hexagonal dependency rules, domain type/port specifications, disjoint module ownership, and Phase 0.5 / 0.6 / 1.1 / 1.2 / 1.3 / 1.4 contract addenda. |
 | [pyproject.toml](../pyproject.toml) | Package metadata, runtime dependencies (`numpy`, `scipy`, `httpx`, `python-dotenv`), `pytest`, `ruff`, and `mypy --strict` configuration. |
 | [verify_gates.ps1](../scripts/verify_gates.ps1) | Automated 5-gate verification suite (UTF-8/LF byte check, AST hygiene & hexagonal import check, `ruff check .`, `mypy --strict src`, `pytest -v`). |
 | [.env.example](../.env.example) | Template environment configuration for Bybit Demo credentials, SQLite state database, and JSONL forensic ledger paths. |
@@ -51,7 +53,8 @@ Dependencies point strictly inward: `app -> engine / infra -> math -> domain`.
 | **App** | [app/backtest_walkforward.py](../src/bocpd_kalman_ntz/app/backtest_walkforward.py) | 1137 | Purged multi-fold walk-forward evaluator, SQLite market cache (`data/market_cache.sqlite`), and Phase 0 sensitivity/benchmark harness. |
 | **App** | [app/phase05_ablation.py](../src/bocpd_kalman_ntz/app/phase05_ablation.py) | 1418 | Phase 0.5 2x2 factorial ablation (`A1/A2/B1/B2/B0/BH`) across purged 7-fold & continuous OOS, `delta_max` sensitivity, significance suite, and cold verdict evaluator. |
 | **App** | [app/phase06_long_horizon_audit.py](../src/bocpd_kalman_ntz/app/phase06_long_horizon_audit.py) | 1561 | Phase 0.6 5-year multi-regime audit (`data/market_cache_5y.sqlite`), 0-gap data coverage audit, `A1_STATIC`/`B1_STATIC` controls, 24-point fine plateau sweep, JKM/Ledoit-Wolf HAC/Newey-West significance suite, calendar-year breakdown, and 5-branch cold verdict evaluator. |
-| **App** | [app/discrete_capital_audit.py](../src/bocpd_kalman_ntz/app/discrete_capital_audit.py) | 1826 | Phase 1.3 5-year discrete small-capital & monthly DCA evaluator (`S0`–`S3`, `B1` `4.5%` RF, `B2` Spot DCA EW), NAV-share TWR, safeguarded Newton-Bisection XIRR, tick-quantized intrabar stops, `$500`–`$6,000` capital sweep, annual breakdown, and deterministic `GO_3PAIRS` / `GO_ETH_SOL_ONLY` / `NO_GO_UNDERCAPITALIZED` verdict evaluator. |
+| **App** | [app/discrete_capital_audit.py](../src/bocpd_kalman_ntz/app/discrete_capital_audit.py) | 1863 | Phase 1.3 5-year discrete small-capital & monthly DCA evaluator (`S0`–`S3`, `B1` `4.5%` RF, `B2` Spot DCA EW), NAV-share TWR, safeguarded Newton-Bisection XIRR, tick-quantized intrabar stops, optional `slippage_multiplier`, `mean_gross_leverage`, `$500`–`$6,000` capital sweep, annual breakdown, and deterministic Phase 1.3 verdict evaluator. |
+| **App** | [app/small_cap_universe_audit.py](../src/bocpd_kalman_ntz/app/small_cap_universe_audit.py) | 1472 | Phase 1.4 multi-universe (`U0..U4`) small-capital (`$250/$500/$1,000/$2,000`) & altcoin audit: incremental isolated Bybit sync (`data/market_cache_5y_alts.sqlite`), live microstructure `N_min`/`alpha_i`/`rho_i`, zero-gap eligibility & deterministic fallback, `base`/`alt_stress` (`2.5x` slippage) matrix, Ledoit-Wolf HAC with Holm-Bonferroni (`M=5`), annual `$500` breakdown, and deterministic `GO_SMALL_CAP` / `CONDITIONAL_MICROSTRUCTURE_ONLY` / `NO_GO` evaluator. |
 | **App** | [app/runner.py](../src/bocpd_kalman_ntz/app/runner.py) | 873 | Live/Demo 4H bar-close inference, intrabar stop-out live reconciliation (`INTRABAR_STOPOUT_DETECTED`), live `trading-stop` sync (`25 bps` dead-band, `TRADING_STOP_SYNCED`, `TRADING_STOP_GEOMETRY_BREACH` + emergency `reduceOnly` close), `CAPITAL_QUANTIZATION_WARNING`, real `CYCLE_NOOP_CURRENT` volatility telemetry, and persistent checkpoint runner. |
 
 ---
@@ -69,8 +72,9 @@ Dependencies point strictly inward: `app -> engine / infra -> math -> domain`.
 | [test_phase11_trading_stop_sync.py](../tests/test_phase11_trading_stop_sync.py) | 1401 | 10 | Live `trading-stop` sync on `HOLD_NTZ` (`>= 25 bps`), dead-band suppression (`< 25 bps`), missing-stop bypass, `retCode 34040` / `10001` / HTTP `500`, `MarkPrice` geometry breach x4 + emergency `reduceOnly` close & snapshot zeroing, `REBALANCE` submitted vs `SKIPPED_BELOW_MIN` vs `BLOCKED_FRICTION_GATE`, `dry_run=True` zero-POST invariant, and `stop_sync_min_rel_diff` validation. |
 | [test_phase12_quantize_and_retry.py](../tests/test_phase12_quantize_and_retry.py) | 507 | 15 | Exact step-multiple `quantize_decimal` (`0.10`, `0.010`, `0.05`, `10`, `1E+3`, negatives, invalid bounds), `set_trading_stop` `BTCUSDT` `tickSize="0.10"` (`"56075.4"`), `GET` retries & exhaustion (`retCode=10006`, HTTP `429`/`503`, `ReadTimeout`), per-attempt HMAC re-signing across `recv_window`, strict 0-retry `POST` invariant (`submit_order` & `set_trading_stop`), and non-transient error / constructor validation. |
 | [test_phase13_discrete_capital_audit.py](../tests/test_phase13_discrete_capital_audit.py) | 572 | 6 | Deposit-neutral TWR invariance under `$100/mo` DCA, safeguarded XIRR accuracy against `10%` / `-25%` / `4.5%` schedules, sub-minimum `BTCUSDT` lot blocking (`0` executed / `100%` skipped at `$100`), `$10M` asymptotic convergence to `S0_CONTINUOUS`, all Phase 1.3 verdict branches & break-even sweeps, and intrabar tick-quantized stop-out funding exclusion. |
+| [test_phase14_small_cap_universe_audit.py](../tests/test_phase14_small_cap_universe_audit.py) | 651 | 6 | Exact `N_min`, `alpha_i`, and `rho_i` for majors & floor-`$5` alts, manual 5-value Holm-Bonferroni monotonicity/bounds, missing-bar rejection & deterministic `ADA -> DOGE -> AVAX` fallback + protected cache guard, `alt_stress` (`2.5x` slippage) PnL monotonicity with identical ex-ante NTZ signals & prefix invariance, all Phase 1.4 verdict branches, and offline 5-universe mini-audit + LF JSON serialization. |
 
-*(Total across all 9 suites: **73** test items — **42** Fase 0/0.5/0.6 + **10** Fase 1.1 + **15** Fase 1.2 + **6** Fase 1.3.)*
+*(Total across all 10 suites: **79** test items — **42** Fase 0/0.5/0.6 + **10** Fase 1.1 + **15** Fase 1.2 + **6** Fase 1.3 + **6** Fase 1.4.)*
 
 ---
 
@@ -89,7 +93,7 @@ Executes:
 2. Gate 2: Python AST hygiene & strict hexagonal inward-import boundary audit.
 3. Gate 3: `ruff check .`
 4. Gate 4: `mypy --strict src`
-5. Gate 5: `pytest -v` (73/73 test items)
+5. Gate 5: `pytest -v` (79/79 test items)
 
 ### 4.2 Run Phase 0 Purged Walk-Forward Backtest
 
@@ -155,6 +159,14 @@ $env:PYTHONPATH = "src"
 ```
 
 Reads `data/market_cache_5y.sqlite` offline and persists compact aggregated results to `DOCS/artifacts/phase13_discrete_2000_results.json`.
+
+### 4.7 Run Phase 1.4 5-Year Small-Capital & Altcoin Universes Audit (`run_phase14_small_cap_alts.py`)
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_phase14_small_cap_alts.py --offline-cache-only
+```
+
+Syncs (when `--offline-cache-only` is omitted) or reads `data/market_cache_5y_alts.sqlite` for the 9-symbol candidate pool and persists aggregated results to `DOCS/artifacts/phase14_small_cap_alts_results.json`.
 
 > [!CAUTION]
 > **Bybit Demo Live Execution Lock (`--confirm-demo-orders`):**
@@ -246,3 +258,16 @@ Across the exact 5-year OOS window (`2022-03-03 08:00 UTC` $\to$ `2026-12-02 04:
 - **Break-Even Capital Sweep (`$500`–`$6,000`):** All 5 initial capital tiers clear the viability gates (`min_viable_capital = $500`), though without DCA `$500` skips `77.1%` of rebalance attempts (`BTCUSDT 84.4%`, CAGR `+6.60%`) whereas `$2,000 + $100/mo` reduces skips to `20.0%` and reaches full continuous parity.
 
 See [PHASE_1_3_DISCRETE_2000_AUDIT_REPORT.md](./PHASE_1_3_DISCRETE_2000_AUDIT_REPORT.md) for the complete 6-scenario matrix, per-symbol skip diagnostics, `$500`–`$6,000` DCA/No-DCA sweeps, calendar-year breakdown (`2022`–`2026`), and `73/73` verification capture.
+
+---
+
+## 11. Phase 1.4 Small-Capital (`$250`/`$500`/`$1,000`) & Floor-`$5` Altcoin Universes Snapshot (`79/79` Tests Passed)
+
+Across `10,410` continuous 5Y OOS bars (`2022-03-05 00:00 UTC` $\to$ `2026-12-04 00:00 UTC`, `0` gaps across all `9` live Bybit Linear candidates in `data/market_cache_5y_alts.sqlite`, base caches untouched) with Holm-Bonferroni multiplicity correction (`M = 5`):
+
+- **Altcoin Universes (`U1`–`U4`) Falsified (`48/48` `NO_GO`):** Dropping `BTCUSDT` (`N_min = $52.83`, `49.5%` vol) for `$5.00`-floor altcoins (`75.6%–94.7%` vol) drops continuous `TWR_Sharpe` from `1.15` (`U0_MAJORS`) to `-0.04..+0.46` (`base`), failing `TWR_Sharpe >= 0.85` across every capital tier (`$250..$2,000`) and DCA mode (`U1`/`U2`/`U4` significantly underperform `U0_MAJORS` with `p_Holm5 <= 0.0876` at `$500` and `<= 0.0404` at `$250/$1,000 DCA100`).
+- **`U0_MAJORS` Small-Capital Thresholds:**
+  - Without DCA (`NODCA`): `CONDITIONAL_MICROSTRUCTURE_ONLY` at `$250` (`SR 1.12`/`0.95` stress, `Skip% 89.9%`), `$500` (`SR 1.03`/`0.98` stress, `Skip% 77.1%`), `$1,000` (`SR 1.15`/`1.07` stress, `Skip% 57.3%`), and `$2,000` (`37.3%`).
+  - With **`DCA100` (`$100/mo`)**: **`GO_SMALL_CAP`** at **`$250`** (`SR 1.16` base / `1.01` stress, `Skip% 32.8%`, PnL `+$1,571.28` vs `B1 +$689.03`), **`$500`** (`SR 1.17` / `1.04`, `Skip% 29.7%`, PnL `+$1,688.75` vs `B1 +$747.21`), **`$1,000`** (`SR 1.18` / `1.05`, `Skip% 25.7%`, PnL `+$1,933.98`), and **`$2,000`** (`SR 1.16` / `1.02`); with **`DCA50`**: **`GO_SMALL_CAP`** from **`$1,000`** (`SR 1.19` / `1.07`, `Skip% 34.6%`).
+
+See [PHASE_1_4_SMALL_CAP_ALT_UNIVERSES_REPORT.md](./PHASE_1_4_SMALL_CAP_ALT_UNIVERSES_REPORT.md) for live specs (`alpha_i`/`rho_i`), full `$250..$2,000` matrix (`base` & `alt_stress` `2.5x`), Holm-Bonferroni (`M=5`) Ledoit-Wolf tables, `$500` annual breakdown, verified `archivo:línea` table, and `79/79` gates capture.

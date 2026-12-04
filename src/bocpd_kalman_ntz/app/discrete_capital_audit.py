@@ -149,6 +149,7 @@ class ScenarioAuditMetrics:
     orders_executed_by_symbol: dict[str, int]
     skipped_below_min_by_symbol: dict[str, int]
     skipped_below_min_rate_by_symbol: dict[str, float]
+    mean_gross_leverage: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -530,6 +531,7 @@ def _finalize_scenario_output(
     bar_equities: list[float],
     bar_deposits: list[float],
     cashflows: list[tuple[int, float]],
+    mean_gross_leverage: float = 0.0,
 ) -> ScenarioSimulationOutput:
     oos_bars = len(twr_returns)
     oos_years = float(oos_bars) / float(bars_per_year)
@@ -599,6 +601,7 @@ def _finalize_scenario_output(
         orders_executed_by_symbol=dict(orders_executed_by_symbol),
         skipped_below_min_by_symbol=dict(skipped_below_min_by_symbol),
         skipped_below_min_rate_by_symbol=skip_rate_by_symbol,
+        mean_gross_leverage=mean_gross_leverage,
     )
     return ScenarioSimulationOutput(
         metrics=metrics,
@@ -619,10 +622,17 @@ def simulate_continuous_control(
     precomputed: PrecomputedAblationInputs,
     initial_capital_usdt: float = _DEFAULT_INITIAL_CAPITAL_USDT,
     monthly_dca_usdt: float = _DEFAULT_MONTHLY_DCA_USDT,
+    slippage_multiplier: float = 1.0,
 ) -> ScenarioSimulationOutput:
     """Simulate continuous Phase 0.6 A1 engine with NAV-share monthly DCA accounting."""
     _validate_positive_finite("initial_capital_usdt", initial_capital_usdt)
     _validate_positive_finite("monthly_dca_usdt", monthly_dca_usdt, allow_zero=True)
+    slip_mult = _validate_positive_finite(
+        "slippage_multiplier", slippage_multiplier, allow_zero=True
+    )
+    exec_cost_rate = (
+        config.taker_fee_rate + (config.slippage_rate * slip_mult) + config.extra_cost_rate
+    )
     symbols = config.symbols
     if symbols != precomputed.symbols:
         raise RiskGateViolationError(
@@ -651,6 +661,7 @@ def simulate_continuous_control(
     total_ntz_holds = 0
     total_symbol_bars = 0
     total_friction_blocked = 0
+    total_gross_leverage = 0.0
     orders_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
     rebal_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
     skipped_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
@@ -763,8 +774,9 @@ def simulate_continuous_control(
                 orders_by_sym[sym] += 1
 
         total_bar_turnover = stop_turnover + rebalance_turnover
-        total_bar_cost = config.c_eff * total_bar_turnover
+        total_bar_cost = exec_cost_rate * total_bar_turnover
         net_bar_ret = gross_price_ret + bar_funding_ret - total_bar_cost
+        total_gross_leverage += sum(abs(w_next[sym]) for sym in symbols)
 
         total_fees_usdt += equity * total_bar_cost
         total_funding_usdt += equity * bar_funding_ret
@@ -828,6 +840,9 @@ def simulate_continuous_control(
         bar_equities=bar_equities,
         bar_deposits=bar_deposits,
         cashflows=cashflows,
+        mean_gross_leverage=(
+            (total_gross_leverage / float(len(twr_returns))) if twr_returns else 0.0
+        ),
     )
 
 
@@ -842,10 +857,17 @@ def simulate_discrete_engine(
     specs: dict[str, InstrumentSpec],
     initial_capital_usdt: float,
     monthly_dca_usdt: float,
+    slippage_multiplier: float = 1.0,
 ) -> ScenarioSimulationOutput:
     """Simulate discrete Bybit lot-quantized execution with NAV-share DCA & tick-quantized SL."""
     _validate_positive_finite("initial_capital_usdt", initial_capital_usdt)
     _validate_positive_finite("monthly_dca_usdt", monthly_dca_usdt, allow_zero=True)
+    slip_mult = _validate_positive_finite(
+        "slippage_multiplier", slippage_multiplier, allow_zero=True
+    )
+    exec_cost_rate = (
+        config.taker_fee_rate + (config.slippage_rate * slip_mult) + config.extra_cost_rate
+    )
     symbols = config.symbols
     if symbols != precomputed.symbols:
         raise RiskGateViolationError(
@@ -884,6 +906,7 @@ def simulate_discrete_engine(
     total_ntz_holds = 0
     total_symbol_bars = 0
     total_friction_blocked = 0
+    total_gross_leverage = 0.0
     orders_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
     rebal_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
     skipped_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
@@ -938,7 +961,7 @@ def simulate_discrete_engine(
                     stopped_flags[sym] = True
                     exit_p = min(curr_bar.open, stop_p)
                     bar_price_pnl += q_float * (exit_p - prev_bar.close)
-                    bar_stop_fee += abs(q_float) * exit_p * config.c_eff
+                    bar_stop_fee += abs(q_float) * exit_p * exec_cost_rate
                     qty[sym] = Decimal("0")
                     hard_stop_count += 1
                     orders_by_sym[sym] += 1
@@ -946,7 +969,7 @@ def simulate_discrete_engine(
                     stopped_flags[sym] = True
                     exit_p = max(curr_bar.open, stop_p)
                     bar_price_pnl += q_float * (exit_p - prev_bar.close)
-                    bar_stop_fee += abs(q_float) * exit_p * config.c_eff
+                    bar_stop_fee += abs(q_float) * exit_p * exec_cost_rate
                     qty[sym] = Decimal("0")
                     hard_stop_count += 1
                     orders_by_sym[sym] += 1
@@ -1042,7 +1065,7 @@ def simulate_discrete_engine(
                 else:
                     qty[sym] -= q_qty
 
-                bar_rebal_fee += float(q_qty) * close_prices_t[sym] * config.c_eff
+                bar_rebal_fee += float(q_qty) * close_prices_t[sym] * exec_cost_rate
                 rebalance_orders_executed += 1
                 rebal_by_sym[sym] += 1
                 orders_by_sym[sym] += 1
@@ -1081,6 +1104,10 @@ def simulate_discrete_engine(
         bar_twr_ret = ((nav_end / prev_nav) - 1.0) if prev_nav > 0.0 else 0.0
         prev_nav = nav_end
         equity = equity_end
+        if equity_end > config.eps:
+            total_gross_leverage += (
+                sum(abs(float(qty[sym])) * close_prices_t[sym] for sym in symbols) / equity_end
+            )
         twr_returns.append(bar_twr_ret)
         bar_equities.append(equity_end)
         bar_deposits.append(deposit_t)
@@ -1112,6 +1139,9 @@ def simulate_discrete_engine(
         bar_equities=bar_equities,
         bar_deposits=bar_deposits,
         cashflows=cashflows,
+        mean_gross_leverage=(
+            (total_gross_leverage / float(len(twr_returns))) if twr_returns else 0.0
+        ),
     )
 
 
@@ -1248,6 +1278,7 @@ def simulate_spot_dca_ew_baseline(
     num_dca_deposits = 0
     total_fees_usdt = 0.0
     rebalance_orders_executed = 0
+    total_gross_leverage = 0.0
     orders_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
     rebal_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
     skipped_by_sym: dict[str, int] = dict.fromkeys(symbols, 0)
@@ -1310,6 +1341,8 @@ def simulate_spot_dca_ew_baseline(
         bar_twr_ret = ((nav_end / prev_nav) - 1.0) if prev_nav > 0.0 else 0.0
         prev_nav = nav_end
         equity = equity_end
+        if equity_end > config.eps:
+            total_gross_leverage += 1.0
         twr_returns.append(bar_twr_ret)
         bar_equities.append(equity_end)
         bar_deposits.append(deposit_t)
@@ -1341,6 +1374,9 @@ def simulate_spot_dca_ew_baseline(
         bar_equities=bar_equities,
         bar_deposits=bar_deposits,
         cashflows=cashflows,
+        mean_gross_leverage=(
+            (total_gross_leverage / float(len(twr_returns))) if twr_returns else 0.0
+        ),
     )
 
 
@@ -1757,6 +1793,7 @@ def _metrics_to_dict(m: ScenarioAuditMetrics) -> dict[str, object]:
         "orders_executed_by_symbol": dict(m.orders_executed_by_symbol),
         "skipped_below_min_by_symbol": dict(m.skipped_below_min_by_symbol),
         "skipped_below_min_rate_by_symbol": dict(m.skipped_below_min_rate_by_symbol),
+        "mean_gross_leverage": m.mean_gross_leverage,
     }
 
 
